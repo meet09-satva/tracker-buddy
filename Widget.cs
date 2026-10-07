@@ -47,6 +47,7 @@ class Widget : Form
     string? warn, error;
     bool idleWarned, wasRunning, warned, doneAlerted, expanded, dragged, settingsOpen;
     DateTime alertDay;
+    int idleMin; // whole idle minutes the last Refresh_ subtracted from the running log
     DateTime? offAlertAt, offSince;
     Point dragFrom;
     Rectangle gearRect, weekRect;
@@ -157,7 +158,9 @@ class Widget : Form
             var from = now.Date.AddDays(-7);
             var dbLogs = ReadLogs(userId, from);
             var runLog = running ? dbLogs.Find(l => l.Id == logId) : null;
-            minutes = Calc.LiveMinutes(minutes, now - runLog?.Start, IdleNow());
+            var idle = IdleNow();
+            idleMin = (int)idle.TotalMinutes;
+            minutes = Calc.LiveMinutes(minutes, now - runLog?.Start, idle);
             var cache = History.LoadLogs();
             if (History.Remember(cache, dbLogs, logId, minutes)) History.SaveLogs(cache, from);
             var logs = History.Union(cache.Where(kv => kv.Key >= from).ToDictionary(), dbLogs);
@@ -230,7 +233,9 @@ class Widget : Form
         var running = IsRunning(persist, now);
         var idle = IdleNow();
 
-        if (running != wasRunning) { wasRunning = running; Refresh_(); }
+        // Live minutes drop by each whole idle minute and come back on input, so recompute when that count changes
+        // instead of waiting up to 30 s for the main timer (input usually means you're hovering the widget to look).
+        if (running != wasRunning || running && (int)idle.TotalMinutes != idleMin) { wasRunning = running; Refresh_(); }
 
         // Working but the tracker is off: you're at the keyboard, today's target isn't met, the tracker isn't running.
         // Require the off state to hold for a bit — the tracker can take a few seconds to restart its persist file
