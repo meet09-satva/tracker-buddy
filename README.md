@@ -1,7 +1,7 @@
 # Tracker Buddy
 
 A small always-on-top widget for **Satva Time Tracker**: time worked today, when your 8:30 completes,
-idle time, weekly hours, and a warning before the tracker's idle auto-stop.
+idle time, weekly and (optional) monthly hours, and a warning before the tracker's idle auto-stop.
 
 It only **reads** Time Tracker's local data on your PC. It never changes it.
 
@@ -16,8 +16,10 @@ Updates install automatically (checked at start and every 6 hours). Right-click 
 ## Use
 
 - **Hover** the pill to see the full card; **drag** it anywhere.
-- **Gear** icon → Settings: this week's required hours, default weekly hours, daily target, shortcut, alerts.
-- **Calendar** icon → week view.
+- **Gear** icon → Settings: this week's required hours, default weekly hours, daily target, monthly target, shortcut, alerts.
+  Tick **Show monthly goal** for dedicated projects with a monthly hours target (off by default).
+- **Calendar** icon → Week, Month and Projects views. The month total shows **C** (your current hours/day) and
+  **R** (hours/day needed on the remaining weekdays to reach the monthly target).
 - **Ctrl+Alt+B** shows / hides the widget (changeable in Settings).
 - Uninstall from Windows **Settings → Apps**.
 

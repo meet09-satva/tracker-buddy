@@ -36,6 +36,7 @@ class SettingsForm : Form
         Row($"This week (from {monday:ddd, MMM d})", week);
         Row("Default weekly hours", def);
         Row("Daily target", Pair(s.Daily(), out var dayH, out var dayM));
+        Row("Monthly target", Pair(TimeSpan.FromMinutes(s.MonthlyMinutes), out var monH, out var monM, maxH: 744));
 
         Span(Lbl("Shortcut & alerts", Accent, bold: true, top: 14));
         var box = new TextBox { Text = Settings.Describe(hotkey), ReadOnly = true, Width = 150, BackColor = Field, ForeColor = Fg, BorderStyle = BorderStyle.FixedSingle, Cursor = Cursors.Hand };
@@ -58,6 +59,8 @@ class SettingsForm : Form
         Span(off);
         Span(manual);
         Span(weekBar);
+        var monthBar = Check("Show monthly goal in the card (dedicated projects)", s.ShowMonthlyBar);
+        Span(monthBar);
 
         var save = Btn("Save", Accent);
         var cancel = Btn("Cancel", Field);
@@ -66,6 +69,7 @@ class SettingsForm : Form
         {
             s.WeeklyMinutes = Minutes(defH, defM);
             s.DailyMinutes = Minutes(dayH, dayM);
+            s.MonthlyMinutes = Minutes(monH, monM);
             var thisWeek = Minutes(weekH, weekM);
             if (thisWeek == s.WeeklyMinutes) s.WeekOverrides.Remove(Settings.Key(monday));
             else s.WeekOverrides[Settings.Key(monday)] = thisWeek;
@@ -74,6 +78,7 @@ class SettingsForm : Form
             s.OffAlert = off.Checked;
             s.MergeManual = manual.Checked;
             s.ShowWeeklyBar = weekBar.Checked;
+            s.ShowMonthlyBar = monthBar.Checked;
             DialogResult = DialogResult.OK;
         };
         var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill, Margin = new Padding(0, 16, 0, 0) };
@@ -87,9 +92,9 @@ class SettingsForm : Form
 
     static int Minutes(NumericUpDown h, NumericUpDown m) => (int)h.Value * 60 + (int)m.Value;
 
-    static FlowLayoutPanel Pair(TimeSpan t, out NumericUpDown h, out NumericUpDown m)
+    static FlowLayoutPanel Pair(TimeSpan t, out NumericUpDown h, out NumericUpDown m, int maxH = 99)
     {
-        h = Num((int)t.TotalHours, 99, 1);
+        h = Num((int)t.TotalHours, maxH, 1);
         m = Num(t.Minutes, 59, 5);
         var p = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 2) };
         p.Controls.AddRange([h, Lbl("h"), m, Lbl("m")]);

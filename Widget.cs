@@ -17,10 +17,12 @@ class Widget : Form
     static readonly Color Bg = Color.FromArgb(28, 28, 32), Border = Color.FromArgb(64, 64, 72), Fg = Color.FromArgb(242, 242, 246),
         Sub = Color.FromArgb(158, 158, 170), Faint = Color.FromArgb(105, 105, 115), Track = Color.FromArgb(54, 54, 62),
         Green = Color.FromArgb(108, 203, 95), Orange = Color.FromArgb(255, 170, 68), Red = Color.FromArgb(255, 99, 99),
-        Blue = Color.FromArgb(96, 205, 255), Accent = Color.FromArgb(0, 183, 195);
+        Blue = Color.FromArgb(96, 205, 255), Accent = Color.FromArgb(0, 183, 195), Purple = Color.FromArgb(167, 139, 250);
+
+    static readonly string IconFamily = Has("Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
 
     static readonly Font Small = Ui(9f), Body = Ui(10f), Bold = Ui(10f, FontStyle.Bold), Big = Ui(22f, FontStyle.Bold, display: true),
-        Icons = new(Has("Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets", 12f);
+        Icons = new(IconFamily, 12f), SmallIcons = new(IconFamily, 9f);
 
     static Font Ui(float size, FontStyle style = FontStyle.Regular, bool display = false)
     {
@@ -37,8 +39,11 @@ class Widget : Form
         updateTimer = new() { Interval = 6 * 60 * 60 * 1000 };
     readonly Settings settings = Settings.Load();
     Status? last;
-    TimeSpan weekWorked, manualToday;
+    TimeSpan weekWorked, monthWorked, manualToday;
     Dictionary<DateTime, TimeSpan> manual = new();
+    List<Work> manualRows = new();
+    int? liveUserId, liveLogId; // last Refresh_'s persist ids + live minutes, for the project breakdown
+    int liveMinutes;
     DateTime manualAt;
     bool manualBusy;
     // Manual logs change rarely (a user adds a few a day), so poll the portal gently. Startup, toggling
@@ -155,7 +160,7 @@ class Widget : Form
                 minutes = (int?)x.Element("Minutes") ?? 0;
             }
             var running = IsRunning(persist, now);
-            var from = now.Date.AddDays(-7);
+            var from = new[] { now.Date.AddDays(-7), Calc.MonthStart(now) }.Min(); // whole month, so corrected days heal in history
             var dbLogs = ReadLogs(userId, from);
             var runLog = running ? dbLogs.Find(l => l.Id == logId) : null;
             var idle = IdleNow();
@@ -171,17 +176,22 @@ class Widget : Form
                 changed |= History.Merge(history, Calc.Summarize(g.ToList(), logId, minutes));
             if (changed) History.Save(history);
 
-            if (!settings.MergeManual) manual.Clear();
+            (liveUserId, liveLogId, liveMinutes) = (userId, logId, minutes);
+            if (!settings.MergeManual) { manual.Clear(); manualRows.Clear(); }
             else if (userId is int uid && !manualBusy && now - manualAt > ManualEvery)
-                _ = FetchManualAsync(uid, now.Date.AddDays(-7), now.Date);
+                _ = FetchManualAsync(uid, from, now.Date); // covers this week and month
             manualToday = manual.TryGetValue(now.Date, out var mt) ? mt : TimeSpan.Zero;
 
             last = Calc.Compute(logs.Where(l => l.Start.Date == now.Date).ToList(), logId, minutes, running, now, settings.Daily(DateTime.Today), manualToday);
             var mon = Calc.Monday(now);
             weekWorked = Calc.WeekWorked(history.Values, mon)
                 + manual.Where(kv => kv.Key >= mon && kv.Key < mon.AddDays(7)).Aggregate(TimeSpan.Zero, (acc, kv) => acc + kv.Value);
+            var first = Calc.MonthStart(now);
+            monthWorked = Calc.MonthWorked(history.Values, first)
+                + manual.Where(kv => kv.Key >= first).Aggregate(TimeSpan.Zero, (acc, kv) => acc + kv.Value);
             error = null;
-            tray.Text = $"Today {Calc.Hm(last.Worked)}/{Calc.Hm(settings.Daily(DateTime.Today))} · Week {Calc.Hm(weekWorked)}/{Calc.Hm(WeekRequired())} · Idle {Calc.Hm(last.Idle)}";
+            tray.Text = $"Today {Calc.Hm(last.Worked)}/{Calc.Hm(settings.Daily(DateTime.Today))} · Week {Calc.Hm(weekWorked)}/{Calc.Hm(WeekRequired())} · Idle {Calc.Hm(last.Idle)}"
+                + (settings.ShowMonthlyBar ? $" · Month {Calc.Hm(monthWorked)}/{Calc.Hm(TimeSpan.FromMinutes(settings.MonthlyMinutes))}" : "");
             Alerts(last, now);
         }
         catch (Exception ex)
@@ -201,19 +211,31 @@ class Widget : Form
         manualAt = DateTime.Now;
         try
         {
-            var fetched = await ManualLogs.ByDayAsync(userId, from, to);
-            if (fetched.Count > 0 || manual.Count > 0) { manual = fetched; Refresh_(); }
+            var fetched = await ManualLogs.RowsAsync(userId, from, to);
+            if (fetched.Count > 0 || manual.Count > 0) { manualRows = fetched; manual = ManualLogs.ByDay(fetched); Refresh_(); }
         }
         finally { manualBusy = false; }
     }
+
+    // Tracked time per project from the local DB (the running log counts its live minutes) plus portal manual rows.
+    // ponytail: logs the tracker wiped on logout have no project here; the views show them as "Other".
+    List<Work> ProjectWork(DateTime from) =>
+    [
+        .. ReadLogs(liveUserId, from).Select(l => new Work(l.Start.Date, l.Project ?? "Other", Calc.Dur(l, liveLogId, liveMinutes))),
+        .. manualRows.Where(m => m.Date >= from),
+    ];
 
     static List<Log> ReadLogs(int? userId, DateTime from)
     {
         using var c = new SqlConnection(ConnStr);
         c.Open();
         using var cmd = c.CreateCommand();
-        cmd.CommandText = @"select EmployeeTimeTracker_TimeLog_Id, StartDateTime, EndDateTime from EmployeeTimeTracker_TimeLog
-                            where StartDateTime >= @from and (@u is null or UserId = @u)";
+        cmd.CommandText = @"select l.EmployeeTimeTracker_TimeLog_Id, l.StartDateTime, l.EndDateTime, p.Name from EmployeeTimeTracker_TimeLog l
+                            left join mst_ProjectList p on p.Id = l.ProjectId
+                            where l.StartDateTime >= @from and (@u is null or l.UserId = @u);
+                            select s.EmployeeTimeTracker_TimeLog_Id, s.TimeSlot from EmployeeTimeTracker_TimeSlots s
+                            join EmployeeTimeTracker_TimeLog l on l.EmployeeTimeTracker_TimeLog_Id = s.EmployeeTimeTracker_TimeLog_Id
+                            where l.StartDateTime >= @from and (@u is null or l.UserId = @u) order by s.TimeSlotId";
         cmd.Parameters.AddWithValue("@from", from);
         cmd.Parameters.AddWithValue("@u", (object?)userId ?? DBNull.Value);
         var logs = new List<Log>();
@@ -221,9 +243,16 @@ class Widget : Form
         while (r.Read())
         {
             var start = r.GetDateTime(1);
-            logs.Add(new Log(r.GetInt32(0), start, r.IsDBNull(2) ? start : r.GetDateTime(2)));
+            logs.Add(new Log(r.GetInt32(0), start, r.IsDBNull(2) ? start : r.GetDateTime(2), r.IsDBNull(3) ? null : r.GetString(3)));
         }
-        return logs;
+        var slots = new Dictionary<int, List<TimeSpan>>();
+        r.NextResult();
+        while (r.Read())
+        {
+            if (!slots.TryGetValue(r.GetInt32(0), out var list)) slots[r.GetInt32(0)] = list = new();
+            list.Add(r.GetTimeSpan(1));
+        }
+        return logs.Select(l => slots.TryGetValue(l.Id, out var s) ? l with { End = Calc.SlotCap(l.Start, l.End, s) } : l).ToList();
     }
 
     void CheckIdle()
@@ -302,7 +331,7 @@ class Widget : Form
         if (!ClientRectangle.Contains(PointToClient(Cursor.Position))) SetExpanded(false);
     }
 
-    int CardHeight => settings.ShowWeeklyBar ? CardH : CardH - WeekRowH;
+    int CardHeight => CardH - WeekRowH + (settings.ShowWeeklyBar ? WeekRowH : 0) + (settings.ShowMonthlyBar ? WeekRowH : 0);
 
     void SetExpanded(bool on)
     {
@@ -355,6 +384,7 @@ class Widget : Form
         if (f.ShowDialog(this) == DialogResult.OK)
         {
             settings.Save();
+            manualAt = default; // the monthly bar may now need older manual logs
             RegisterHotkey();
             if (expanded) Resize_();
             Refresh_();
@@ -365,7 +395,10 @@ class Widget : Form
     void OpenWeek()
     {
         if (week is { IsDisposed: false }) { week.Activate(); return; }
-        week = new WeekForm(History.Load(), settings, manual);
+        List<Work> work;
+        try { work = ProjectWork(new[] { Calc.Monday(DateTime.Today), Calc.MonthStart(DateTime.Today) }.Min()); }
+        catch { work = new(); } // tracker DB unreachable: the views fall back to "Other" for everything
+        week = new WeekForm(History.Load(), settings, manual, work);
         week.Show();
     }
 
@@ -396,7 +429,8 @@ class Widget : Form
         x += 64 + 9;
         var (finish, fc) = s.Left == TimeSpan.Zero ? ("done ✔", Blue) : s.Running ? ($"→ {s.FinishAt:h:mm tt}", Fg) : ($"⏸ {s.FinishAt:h:mm tt}", Orange);
         x = Draw(g, finish, Body, fc, x, 0, PillH) + 6;
-        Draw(g, $"idle {Calc.Hm(s.Idle)}", Small, Sub, x, 0, PillH);
+        x = Draw(g, "\uE708", SmallIcons, Sub, x, 0, PillH) + 3; // moon = idle
+        Draw(g, Calc.Hm(s.Idle), Small, Sub, x, 0, PillH);
     }
 
     void PaintCard(Graphics g, Status s, Color c)
@@ -420,17 +454,24 @@ class Widget : Form
         DrawRight(g, s.Left == TimeSpan.Zero ? "today" : $"finish · {Calc.Hm(s.Left)} left", Small, Sub, W - P, 62, 18);
         Bar(g, new Rectangle(P, 88, W - 2 * P, 6), Ratio(s.Worked, daily), c);
 
-        // Week (opt-in row; week view via the calendar icon always works regardless)
-        var footerY = 140;
-        if (settings.ShowWeeklyBar)
+        // Week / month (opt-in rows; week view via the calendar icon always works regardless)
+        var y = 102;
+        void GoalRow(string label, TimeSpan worked, TimeSpan required, Color bar, string? tail = null)
         {
-            var required = WeekRequired();
-            var weekLeft = required - weekWorked;
-            Draw(g, "This week", Small, Sub, P, 102, 18);
-            DrawRight(g, $"{Calc.Hm(weekWorked)} / {Calc.Hm(required)} · " + (weekLeft > TimeSpan.Zero ? $"{Calc.Hm(weekLeft)} left" : "done ✔"), Small, Fg, W - P, 102, 18);
-            Bar(g, new Rectangle(P, 124, W - 2 * P, 6), Ratio(weekWorked, required), Accent);
+            var left = required - worked;
+            Draw(g, label, Small, Sub, P, y, 18);
+            DrawRight(g, $"{Calc.Hm(worked)} / {Calc.Hm(required)} · " + (left <= TimeSpan.Zero ? "done ✔" : tail ?? $"{Calc.Hm(left)} left"), Small, Fg, W - P, y, 18);
+            Bar(g, new Rectangle(P, y + 22, W - 2 * P, 6), Ratio(worked, required), bar);
+            y += WeekRowH;
         }
-        else footerY -= WeekRowH;
+        if (settings.ShowWeeklyBar) GoalRow("This week", weekWorked, WeekRequired(), Accent);
+        if (settings.ShowMonthlyBar)
+        {
+            var monthly = TimeSpan.FromMinutes(settings.MonthlyMinutes);
+            var need = monthWorked < monthly ? Calc.NeedPerDay(monthly, monthWorked - s.Worked, DateTime.Today) : null;
+            GoalRow($"{DateTime.Today:MMMM}", monthWorked, monthly, Purple, need is TimeSpan n ? $"R {Calc.Hm(n)}/day" : null); // required rate; hours left is in the month view
+        }
+        var footerY = y;
 
         // Footer
         var footer = $"Idle today {Calc.Hm(s.Idle)}" + (manualToday > TimeSpan.Zero ? $"  ·  +{(int)manualToday.TotalMinutes}m manual" : "");

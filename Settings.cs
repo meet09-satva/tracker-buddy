@@ -15,6 +15,8 @@ class Settings
     public bool OffAlert { get; set; } = true;
     public bool MergeManual { get; set; } = false; // pull portal manual logs via the tracker's token
     public bool ShowWeeklyBar { get; set; } = true; // card row; week view (calendar icon) always available regardless
+    public int MonthlyMinutes { get; set; } = 160 * 60;
+    public bool ShowMonthlyBar { get; set; } = false; // dedicated projects have a monthly goal; service projects don't
 
     static readonly string JsonPath = Path.Combine(History.Dir, "settings.json");
 

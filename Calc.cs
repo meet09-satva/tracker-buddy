@@ -1,10 +1,12 @@
 namespace TrackerBuddy;
 
-record Log(int Id, DateTime Start, DateTime End);
+record Log(int Id, DateTime Start, DateTime End, string? Project = null);
 
 record Status(TimeSpan Worked, TimeSpan Left, DateTime FinishAt, TimeSpan Idle, bool Running);
 
 record Day(DateTime Date, DateTime First, DateTime Last, TimeSpan Worked, TimeSpan Idle);
+
+record Work(DateTime Date, string Project, TimeSpan Dur);
 
 static class Calc
 {
@@ -48,10 +50,42 @@ static class Calc
         return new Day(first.Date, first, last, worked, idle < TimeSpan.Zero ? TimeSpan.Zero : idle);
     }
 
+    // The tracker writes a time slot every 10 min while a log runs. If the PC sleeps mid-log, the log's end
+    // can be stamped days later (seen: Oct 16 18:46 → Oct 21 09:33, portal 00:10). So a log ends no later than
+    // its first unbroken run of slots; no break in the slots = trust the DB end.
+    public static DateTime SlotCap(DateTime start, DateTime end, IReadOnlyList<TimeSpan> slots)
+    {
+        var step = TimeSpan.FromMinutes(10);
+        for (var i = 1; i < slots.Count; i++)
+            if ((slots[i] - slots[i - 1] + TimeSpan.FromDays(1)).Ticks % TimeSpan.TicksPerDay != step.Ticks)
+            {
+                var cap = start.Date + slots[0] + i * step;
+                return cap < end ? cap : end;
+            }
+        return end;
+    }
+
+    // Hours a day still needed for the monthly goal: what was left this morning spread over the weekdays from
+    // today to month end. Uses time before today, so the number stays put while you work. Null = no weekdays left.
+    // ponytail: Mon–Fri only, holidays/leave not known; add a per-month day count if that matters.
+    public static TimeSpan? NeedPerDay(TimeSpan required, TimeSpan workedBeforeToday, DateTime today)
+    {
+        var days = Enumerable.Range(0, MonthStart(today).AddMonths(1).Subtract(today.Date).Days)
+            .Count(i => today.Date.AddDays(i).DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday));
+        if (days == 0) return null;
+        var left = required - workedBeforeToday;
+        return left > TimeSpan.Zero ? left / days : TimeSpan.Zero;
+    }
+
     public static DateTime Monday(DateTime d) => d.Date.AddDays(-(((int)d.DayOfWeek + 6) % 7));
 
     public static TimeSpan WeekWorked(IEnumerable<Day> days, DateTime monday) =>
         days.Where(d => d.Date >= monday && d.Date < monday.AddDays(7)).Aggregate(TimeSpan.Zero, (sum, d) => sum + d.Worked);
+
+    public static DateTime MonthStart(DateTime t) => new(t.Year, t.Month, 1);
+
+    public static TimeSpan MonthWorked(IEnumerable<Day> days, DateTime first) =>
+        days.Where(d => d.Date >= first && d.Date < first.AddMonths(1)).Aggregate(TimeSpan.Zero, (sum, d) => sum + d.Worked);
 
     // Tracker 2.7 hard-codes this (DashBoard.Idle_Timer_Tick: GetIdleTime() > 600000).
     public static readonly TimeSpan IdleLimit = TimeSpan.FromMinutes(10);
@@ -112,6 +146,18 @@ static class Calc
         Check(Monday(T(10, 0)) == mon && Monday(mon) == mon && Monday(new DateTime(2026, 9, 13, 23, 0, 0)) == mon, "monday");
         var week = new[] { day, day with { Date = mon, Worked = Min(480) }, day with { Date = mon.AddDays(-1), Worked = Min(300) } };
         Check(WeekWorked(week, mon) == Min(550), "week worked");
+        // Mon Oct 26 → Fri Oct 30 = 5 weekdays; Sat Oct 31 has none left
+        Check(NeedPerDay(Min(160 * 60), Min(130 * 60), new DateTime(2026, 10, 26)) == Min(6 * 60), "need per day");
+        Check(NeedPerDay(Min(160 * 60), Min(170 * 60), new DateTime(2026, 10, 26)) == TimeSpan.Zero, "goal met");
+        Check(NeedPerDay(Min(160 * 60), Min(0), new DateTime(2026, 10, 31)) == null, "no weekdays left");
+        TimeSpan S(int h, int m) => new(h, m, 0);
+        var slept = new DateTime(2026, 10, 16, 18, 46, 0);
+        Check(SlotCap(slept, new DateTime(2026, 10, 21, 9, 33, 0), [S(18, 40), S(18, 50), S(9, 10), S(9, 20)]) == slept.Date + S(19, 0), "slot gap caps log");
+        Check(SlotCap(T(10, 3), T(11, 0), [S(10, 0), S(10, 10), S(10, 20), S(10, 30), S(10, 40), S(10, 50)]) == T(11, 0), "unbroken slots keep end");
+        Check(SlotCap(T(10, 3), T(10, 30), [S(10, 0), S(10, 10), S(10, 20), S(10, 30), S(11, 50)]) == T(10, 30), "late gap keeps earlier end");
+        Check(SlotCap(slept, slept.AddHours(6), [S(23, 50), S(0, 0), S(0, 10)]) == slept.AddHours(6), "midnight wrap is unbroken");
+        var aug = day with { Date = new DateTime(2026, 8, 31), Worked = Min(100) };
+        Check(MonthWorked([.. week, aug], MonthStart(T(10, 0))) == Min(850), "month worked"); // Aug 31 excluded
 
         // Per-week override of required hours
         var st = new Settings();
