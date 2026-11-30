@@ -22,7 +22,8 @@ class Island : Form
 
     static readonly Color Ink = Color.FromArgb(10, 10, 12), Text1 = Color.White, Text2 = Color.FromArgb(178, 178, 192),
         Track = Color.FromArgb(42, 42, 48), Green = Color.FromArgb(57, 255, 20), Amber = Color.FromArgb(255, 179, 71),
-        Gold = Color.FromArgb(255, 210, 62), Orange = Color.FromArgb(255, 140, 66), Red = Color.FromArgb(255, 99, 99),
+        Gold = Color.FromArgb(255, 210, 62), Done_ = Color.FromArgb(56, 140, 255), // neon blue: target reached
+        Orange = Color.FromArgb(255, 140, 66), Red = Color.FromArgb(255, 99, 99),
         Cyan = Color.FromArgb(0, 229, 255), Purple = Color.FromArgb(191, 64, 255);
     static readonly Color[] Rainbow = [Color.FromArgb(255, 79, 154), Gold, Green, Cyan, Color.FromArgb(143, 123, 255), Color.FromArgb(255, 120, 80)];
 
@@ -173,7 +174,7 @@ class Island : Form
     {
         var c = new List<Color>();
         if (s == null || s.Error != null) return c;
-        if (s.S.Left == TimeSpan.Zero && s.S.Worked > TimeSpan.Zero) c.Add(Green);
+        if (s.S.Left == TimeSpan.Zero && s.S.Worked > TimeSpan.Zero) c.Add(Done_);
         if (s.WeekRequired > TimeSpan.Zero && s.WeekWorked >= s.WeekRequired) c.Add(Cyan);
         if (s.ShowMonth && s.MonthRequired > TimeSpan.Zero && s.MonthWorked >= s.MonthRequired) c.Add(Purple);
         return c;
@@ -294,7 +295,7 @@ class Island : Form
     Color StateColor() =>
         st == null || st.Error != null ? Red
         : st.Warn != null ? Amber
-        : st.S.Left == TimeSpan.Zero ? Gold
+        : st.S.Left == TimeSpan.Zero ? Done_
         : st.S.Running ? Green : Orange;
 
     static double Ratio(TimeSpan part, TimeSpan whole) => whole <= TimeSpan.Zero ? 1 : Math.Clamp(part / whole, 0, 1);
@@ -384,7 +385,7 @@ class Island : Form
             using var p = new Pen(Color.FromArgb(a, c), 2.5f);
             g.DrawPath(p, pill);
         }
-        else if (!st.S.Running || st.S.Left == TimeSpan.Zero) // stopped (orange) or done (gold): a calm, still rim
+        else if (!st.S.Running || st.S.Left == TimeSpan.Zero) // stopped (orange) or done (blue): a calm, still rim
         {
             using var p = new Pen(Color.FromArgb(150, c), 2);
             g.DrawPath(p, pill);
@@ -629,7 +630,7 @@ class Island : Form
             new(S(day), daily, TimeSpan.FromMinutes(week), TimeSpan.FromMinutes(2550), TimeSpan.FromMinutes(month), TimeSpan.FromMinutes(9480),
                 true, showMonth, 0, TimeSpan.Zero, null, null);
         check(Done(G(100, 1000, 1000)).Count == 0, "glow nothing done");
-        check(Done(G(510, 1000, 9500)) is [var d1, var m1] && d1 == Green && m1 == Purple, "glow day + month");
+        check(Done(G(510, 1000, 9500)) is [var d1, var m1] && d1 == Done_ && m1 == Purple, "glow day + month");
         check(Done(G(100, 2600, 9500, showMonth: false)) is [var w1] && w1 == Cyan, "glow week, month bar off");
     }
 }
