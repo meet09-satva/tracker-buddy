@@ -8,7 +8,9 @@ namespace TrackerBuddy;
 record IslandState(Status S, TimeSpan Daily, TimeSpan WeekWorked, TimeSpan WeekRequired, TimeSpan MonthWorked, TimeSpan MonthRequired,
     bool ShowWeek, bool ShowMonth, int FlexiMonth, TimeSpan Manual, string? Warn, string? Error);
 
-// "Top island" look: a black pill at the top-centre of the screen. It stays still unless something happens:
+// "Top island" look: a black pill, top-centre by default. Drag it and it snaps to the nearest of six spots
+// (top/bottom × left/centre/right), remembers it, and always grows away from the screen edge it sits on.
+// It stays still unless something happens:
 // one rim lap per N worked minutes, a grow-and-shrink line at each hour / 15 min left / target done,
 // an amber pulsing rim only during the idle warning, and the full view on hover.
 // Drawn with per-pixel alpha (UpdateLayeredWindow) so the rounded edge and shadow stay smooth.
@@ -35,13 +37,18 @@ class Island : Form
     readonly System.Windows.Forms.Timer anim = new() { Interval = 16 };
     IslandState? st;
     SizeF size = new(PillW, PillH);
-    float centerX, top; // physical pixels
+    // Anchor: the pill's edge point that stays put while it grows (physical px), eased toward a snap target.
+    float ax, ay, tax, tay, hx = .5f;
+    int vy; // 0 = hangs from the top edge (grows down), 1 = sits on the bottom edge (grows up)
     Rectangle screenRect;
-    bool hover, dragged;
+    bool hover, dragged, dragging;
     Point dragFrom;
     string? message;
     DateTime messageUntil, lapStart, partyUntil;
     RectangleF gearRect, weekRect; // logical, relative to the pill
+    float alpha = 1; // whole-window fade for show / hide
+    bool closing;
+    static readonly Graphics Meter = Graphics.FromImage(new Bitmap(1, 1));
 
     public Island(Settings settings, ContextMenuStrip menu, Action openSettings, Action openWeek)
     {
@@ -54,9 +61,12 @@ class Island : Form
         StartPosition = FormStartPosition.Manual;
         ContextMenuStrip = menu;
         Text = "Tracker Buddy";
-        var wa = Screen.PrimaryScreen!.WorkingArea;
-        centerX = wa.Left + wa.Width / 2f;
-        top = wa.Top + 6;
+        // ponytail: slot is kept for the primary screen only; store the screen name too if people use two monitors
+        var slot = settings.IslandSlot.Split(',');
+        if (slot.Length == 2 && float.TryParse(slot[0], System.Globalization.CultureInfo.InvariantCulture, out var sx) && int.TryParse(slot[1], out var sy))
+            (hx, vy) = (Math.Clamp(sx, 0, 1), Math.Clamp(sy, 0, 1));
+        Snap(Screen.PrimaryScreen!.WorkingArea);
+        (ax, ay) = (tax, tay);
         anim.Tick += (_, _) => Step();
     }
 
@@ -68,6 +78,47 @@ class Island : Form
     }
 
     protected override void OnShown(EventArgs e) { base.OnShown(e); Render(); }
+
+    public bool Shown => Visible && !closing;
+
+    void Snap(Rectangle wa)
+    {
+        tax = wa.Left + 4 + hx * (wa.Width - 8);
+        tay = vy == 0 ? wa.Top + 2 : wa.Bottom - 2;
+    }
+
+    // After a drag: pick the nearest slot (thirds across, halves down), keep the pill where it is, then glide it in.
+    void Drop()
+    {
+        var r = screenRect;
+        var wa = Screen.FromPoint(Cursor.Position).WorkingArea;
+        var cx = r.Left + r.Width / 2f;
+        hx = cx < wa.Left + wa.Width / 3f ? 0 : cx > wa.Left + wa.Width * 2 / 3f ? 1 : .5f;
+        vy = r.Top + r.Height / 2f > wa.Top + wa.Height / 2f ? 1 : 0;
+        (ax, ay) = (r.Left + hx * r.Width, vy == 0 ? r.Top : r.Bottom);
+        Snap(wa);
+        settings.IslandSlot = FormattableString.Invariant($"{hx},{vy}");
+        settings.Save();
+        Kick();
+    }
+
+    // Grow out of a dot at its anchor and fade in (hotkey, tray, alerts).
+    public void ShowAnimated()
+    {
+        closing = false;
+        if (!Visible) { size = new(PillH, PillH); alpha = 0; Show(); }
+        TopMost = true;
+        Kick();
+    }
+
+    // Shrink back into a dot and fade out, then hide.
+    public void HideAnimated()
+    {
+        if (!Visible) return;
+        closing = true;
+        hover = false;
+        Kick();
+    }
 
     public void Update(IslandState s)
     {
@@ -116,9 +167,28 @@ class Island : Form
     }
 
     SizeF Target() =>
-        hover ? new(FullW, PillH + 8 + Rows().Count * RowH + 34)
+        closing ? new(PillH, PillH)
+        : hover ? new(FullW, PillH + 8 + Rows().Count * RowH + 34)
         : st?.Warn != null || st?.Error != null || Saying ? new(BigW, BigH)
-        : new(PillW, PillH);
+        : new(PillWidth(), PillH);
+
+    // Collapsed pill hugs its content: dot, time, status, gap, ring.
+    float PillWidth()
+    {
+        if (st == null) return PillW;
+        var w = 30 + Meter.MeasureString(Calc.Hm(st.S.Worked), Time, PointF.Empty, StringFormat.GenericTypographic).Width + 8
+            + Meter.MeasureString(SubText(), Sub, PointF.Empty, StringFormat.GenericTypographic).Width + 18 + 24 + 10;
+        return Math.Clamp((float)Math.Ceiling(w), 150, BigW);
+    }
+
+    string SubText()
+    {
+        var s = st!.S;
+        return st.Error != null ? "can't read the tracker"
+            : st.Warn != null ? "idle"
+            : s.Left == TimeSpan.Zero ? $"done · +{Calc.Hm(s.Worked - st.Daily)}"
+            : !s.Running ? "stopped" : $"{Calc.Hm(s.Left)} left";
+    }
 
     void Kick()
     {
@@ -132,8 +202,18 @@ class Island : Form
         var t = Target();
         static float Ease(float from, float to) => Math.Abs(to - from) < .5f ? to : from + (to - from) * .22f;
         size = new(Ease(size.Width, t.Width), Ease(size.Height, t.Height));
+        if (!dragging) (ax, ay) = (Ease(ax, tax), Ease(ay, tay));
+        var ta = closing ? 0f : 1f;
+        alpha = Math.Abs(ta - alpha) < .03f ? ta : alpha + (ta - alpha) * .2f;
+        if (closing && alpha == 0)
+        {
+            anim.Stop();
+            Hide();
+            closing = false;
+            return;
+        }
         Render();
-        if (size == t && !Lapping && !Party && !Saying && st?.Warn == null) anim.Stop();
+        if (size == t && alpha == ta && ax == tax && ay == tay && !Lapping && !Party && !Saying && st?.Warn == null) anim.Stop();
     }
 
     // ---- input ----
@@ -149,7 +229,7 @@ class Island : Form
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
-        if (e.Button == MouseButtons.Left) { dragFrom = e.Location; dragged = false; }
+        if (e.Button == MouseButtons.Left) { dragFrom = e.Location; dragged = false; dragging = true; }
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
@@ -159,15 +239,17 @@ class Island : Form
         var (dx, dy) = (e.X - dragFrom.X, e.Y - dragFrom.Y);
         if (!dragged && Math.Abs(dx) + Math.Abs(dy) < 4) return;
         dragged = true;
-        centerX += dx;
-        top += dy;
+        ax += dx;
+        ay += dy;
         Render();
     }
 
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
-        if (e.Button != MouseButtons.Left || dragged) return;
+        if (e.Button != MouseButtons.Left) return;
+        dragging = false;
+        if (dragged) { Drop(); return; }
         var p = Logical(e.Location);
         if (gearRect.Contains(p)) openSettings();
         else if (weekRect.Contains(p)) openWeek();
@@ -200,7 +282,10 @@ class Island : Form
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             Draw(g);
         }
-        screenRect = new Rectangle((int)(centerX - bw / 2f), (int)top, bw, bh);
+        var wa = Screen.FromPoint(new Point((int)ax, (int)ay)).WorkingArea;
+        var x = (int)Math.Clamp(ax - hx * bw, wa.Left, Math.Max(wa.Left, wa.Right - bw));
+        var y = (int)Math.Clamp(vy == 0 ? ay : ay - bh, wa.Top, Math.Max(wa.Top, wa.Bottom - bh));
+        screenRect = new Rectangle(x, y, bw, bh);
         Push(bmp, screenRect.Location);
     }
 
@@ -275,16 +360,19 @@ class Island : Form
         var s = st!.S;
         var w = size.Width;
         var c = StateColor();
+        var head = vy == 0 ? 0 : size.Height - PillH; // header on the anchored edge
+        var extra = vy == 0 ? PillH : 0;              // where rows / message start
+        var state = g.Save();
+        g.TranslateTransform(0, head);
 
         // Header row: dot, time, short status, progress ring
+        if (w < 120) { using var d = new SolidBrush(c); g.FillEllipse(d, w / 2 - 4, PillH / 2 - 4, 8, 8); g.Restore(state); return; }
         using (var dot = new SolidBrush(c)) g.FillEllipse(dot, 14, PillH / 2 - 4, 8, 8);
         var x = DrawText(g, Calc.Hm(s.Worked), Time, Text1, 30, PillH / 2) + 8;
-        var sub = st.Error != null ? "can't read the tracker"
-            : st.Warn != null ? "idle"
-            : s.Left == TimeSpan.Zero ? $"done · +{Calc.Hm(s.Worked - st.Daily)}"
-            : !s.Running ? "stopped" : $"{Calc.Hm(s.Left)} left";
-        DrawText(g, sub, Sub, st.Warn != null ? Amber : Text2, x, PillH / 2);
         var ring = new RectangleF(w - 10 - 24, PillH / 2 - 12, 24, 24);
+        var sub = SubText();
+        if (x + g.MeasureString(sub, Sub, PointF.Empty, StringFormat.GenericTypographic).Width < ring.X - 6) // skip while still growing
+            DrawText(g, sub, Sub, st.Warn != null ? Amber : Text2, x, PillH / 2);
         using (var tp = new Pen(Track, 4)) g.DrawEllipse(tp, ring);
         var ratio = (float)Ratio(s.Worked, st.Daily);
         if (ratio > 0)
@@ -292,10 +380,11 @@ class Island : Form
             using var rp = new Pen(c, 4) { StartCap = LineCap.Round, EndCap = LineCap.Round };
             g.DrawArc(rp, ring, -90, Math.Max(ratio * 360, 1));
         }
+        g.Restore(state);
 
         if (hover)
         {
-            var y = PillH + 4;
+            var y = extra + 4;
             foreach (var (label, rr, value, col) in Rows())
             {
                 DrawText(g, label, Small, Text2, 16, y + RowH / 2);
@@ -321,7 +410,7 @@ class Island : Form
             {
                 var a = (int)Math.Clamp((size.Height - PillH) / (BigH - PillH) * 255, 0, 255);
                 using var b = new SolidBrush(Color.FromArgb(a, 215, 215, 224));
-                g.DrawString(text, Msg, b, new RectangleF(16, PillH, w - 32, BigH - PillH - 8), new StringFormat { Trimming = StringTrimming.EllipsisCharacter });
+                g.DrawString(text, Msg, b, new RectangleF(16, vy == 0 ? PillH : size.Height - BigH + 8, w - 32, BigH - PillH - 8), new StringFormat { Trimming = StringTrimming.EllipsisCharacter });
             }
         }
     }
@@ -343,6 +432,7 @@ class Island : Form
 
     static void Bar(Graphics g, RectangleF r, double ratio, Color c)
     {
+        if (r.Width <= r.Height) return; // view still growing: no room for a bar yet
         using (var tb = new SolidBrush(Track)) using (var tp = Round(r, r.Height / 2)) g.FillPath(tb, tp);
         if (ratio <= 0) return;
         using var fb = new SolidBrush(c);
@@ -354,6 +444,7 @@ class Island : Form
     {
         var p = new GraphicsPath();
         var d = Math.Min(rad * 2, Math.Min(r.Width, r.Height));
+        if (d <= 0) { p.AddRectangle(r); return p; }
         p.AddArc(r.X, r.Y, d, d, 180, 90);
         p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
         p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
@@ -375,7 +466,7 @@ class Island : Form
             var dst = new PT { X = at.X, Y = at.Y };
             var sz = new SZ { W = bmp.Width, H = bmp.Height };
             var src = new PT();
-            var blend = new BLEND { Op = 0, Flags = 0, Alpha = 255, Format = 1 }; // AC_SRC_OVER, AC_SRC_ALPHA
+            var blend = new BLEND { Op = 0, Flags = 0, Alpha = (byte)(alpha * 255), Format = 1 }; // AC_SRC_OVER, AC_SRC_ALPHA
             UpdateLayeredWindow(Handle, screen, ref dst, ref sz, mem, ref src, 0, ref blend, 2); // ULW_ALPHA
         }
         finally

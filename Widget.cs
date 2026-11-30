@@ -181,7 +181,7 @@ class Widget : Form
         if (value && IslandLook)
         {
             if (!IsHandleCreated) CreateHandle();
-            island.Show();
+            island.ShowAnimated();
             value = false;
         }
         base.SetVisibleCore(value);
@@ -189,7 +189,7 @@ class Widget : Form
 
     void ApplyLook()
     {
-        if (IslandLook) { Visible = false; island.Show(); island.TopMost = true; }
+        if (IslandLook) { Visible = false; island.ShowAnimated(); }
         else { island.Hide(); Visible = true; }
     }
 
@@ -205,8 +205,8 @@ class Widget : Form
     {
         if (IslandLook)
         {
-            island.Visible = !island.Visible;
-            if (island.Visible) island.TopMost = true;
+            if (island.Shown) island.HideAnimated();
+            else island.ShowAnimated();
             return;
         }
         Visible = !Visible;

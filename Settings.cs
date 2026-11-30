@@ -21,6 +21,7 @@ class Settings
     public bool Celebrate { get; set; } = true; // confetti when the daily target is reached
     public string Theme { get; set; } = "System"; // System / Light / Dark
     public string Look { get; set; } = "Island"; // Island (top-centre pill) / Classic (corner pill + card)
+    public string IslandSlot { get; set; } = "0.5,0"; // where the island snaps: x 0/0.5/1 (left/centre/right), y 0/1 (top/bottom)
 
     public const int FlexiMax = 120; // company rule: 2:00 of flexi leave per month
 
