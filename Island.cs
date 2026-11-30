@@ -29,13 +29,18 @@ class Island : Form
 
     static readonly string Family = FontFamily.Families.Any(f => f.Name == "Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
     static readonly string IconFamily = FontFamily.Families.Any(f => f.Name == "Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
-    static readonly Font Time = Px(17, FontStyle.Bold), Sub = Semi(13.5f), Msg = Semi(13.5f), Small = Semi(12.5f), Icons = new(IconFamily, 14, GraphicsUnit.Pixel);
+    static readonly Font Time = Px(17, FontStyle.Bold), Sub = Semi(13.5f), Msg = Semi(13.5f), Small = Semi(12.5f), Label = Face("Segoe UI Variable Display Semib", 14), Icons = new(IconFamily, 14, GraphicsUnit.Pixel);
 
     static Font Px(float size, FontStyle style = FontStyle.Regular) => new(Family, size, style, GraphicsUnit.Pixel);
 
     // Semibold reads clearly at a glance on black without looking heavy.
-    static Font Semi(float size) => FontFamily.Families.Any(f => f.Name == "Segoe UI Semibold")
-        ? new("Segoe UI Semibold", size, FontStyle.Regular, GraphicsUnit.Pixel) : Px(size, FontStyle.Bold);
+    static Font Semi(float size) => Face("Segoe UI Variable Text Semibold", size);
+
+    // Windows 11's variable Segoe faces (crisper, more modern); Segoe UI Semibold on Windows 10.
+    static Font Face(string family, float size) =>
+        FontFamily.Families.Any(f => f.Name == family) ? new(family, size, FontStyle.Regular, GraphicsUnit.Pixel)
+        : FontFamily.Families.Any(f => f.Name == "Segoe UI Semibold") ? new("Segoe UI Semibold", size, FontStyle.Regular, GraphicsUnit.Pixel)
+        : Px(size, FontStyle.Bold);
 
     readonly Settings settings;
     readonly Action openSettings, openWeek;
@@ -218,7 +223,7 @@ class Island : Form
         var s = st!.S;
         return st.Error != null ? "can't read the tracker"
             : st.Warn != null ? "idle"
-            : s.Left == TimeSpan.Zero ? $"done · +{Calc.Hm(s.Worked - st.Daily)}"
+            : s.Left == TimeSpan.Zero ? $"+{Calc.Hm(s.Worked - st.Daily)}"
             : !s.Running ? "stopped" : Calc.Hm(s.Left);
     }
 
@@ -453,13 +458,13 @@ class Island : Form
             foreach (var (label, rr, value, col) in Rows())
             {
                 var mid = y + RowH / 2;
-                DrawText(g, label, Small, Text2, Edge, mid);
+                DrawText(g, label, Label, Color.FromArgb(232, 232, 240), Edge, mid);
                 var vw = g.MeasureString(value, Small, PointF.Empty, StringFormat.GenericTypographic).Width;
                 DrawText(g, value, Small, Text1, w - Edge - vw, mid);
                 Bar(g, new RectangleF(barX, mid - 3, w - Edge - valueW - 12 - barX, 6), rr, col);
                 y += RowH;
             }
-            var foot = s.Left == TimeSpan.Zero ? $"Done · idle {Calc.Hm(s.Idle)}" : $"Finish {s.FinishAt:h:mm tt} · idle {Calc.Hm(s.Idle)}";
+            var foot = s.Left == TimeSpan.Zero ? $"Idle {Calc.Hm(s.Idle)}" : $"Finish {s.FinishAt:h:mm tt} · idle {Calc.Hm(s.Idle)}";
             if (st.Manual > TimeSpan.Zero) foot += $" · +{(int)st.Manual.TotalMinutes}m manual";
             DrawText(g, foot, Small, Text2, Edge, y + FootH / 2);
             gearRect = new RectangleF(w - Edge - 24, y + FootH / 2 - 12, 24, 24);
