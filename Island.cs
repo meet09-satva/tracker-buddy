@@ -17,13 +17,13 @@ record IslandState(Status S, TimeSpan Daily, TimeSpan WeekWorked, TimeSpan WeekR
 class Island : Form
 {
     const int LapEvery = 5; // worked minutes per rim lap; ponytail: fixed for now, make it a setting if people ask
-    const float M = 12, PillW = 300, PillH = 44, BigW = 380, BigH = 92, FullW = 400, RowH = 26;
-    static readonly TimeSpan LapTime = TimeSpan.FromSeconds(2.4), SayTime = TimeSpan.FromSeconds(4), Fifteen = TimeSpan.FromMinutes(15);
+    const float M = 16, PillW = 300, PillH = 44, BigW = 380, BigH = 92, FullW = 400, RowH = 28, FootH = 30, Inner = 8, Outer = 14, Edge = 18;
+    static readonly TimeSpan GlowTime = TimeSpan.FromSeconds(2.6), LapTime = TimeSpan.FromSeconds(2.4), SayTime = TimeSpan.FromSeconds(4), Fifteen = TimeSpan.FromMinutes(15);
 
     static readonly Color Ink = Color.FromArgb(10, 10, 12), Text1 = Color.White, Text2 = Color.FromArgb(154, 154, 168),
-        Track = Color.FromArgb(42, 42, 48), Green = Color.FromArgb(62, 255, 139), Amber = Color.FromArgb(255, 179, 71),
+        Track = Color.FromArgb(42, 42, 48), Green = Color.FromArgb(52, 255, 150), Amber = Color.FromArgb(255, 179, 71),
         Gold = Color.FromArgb(255, 210, 62), Orange = Color.FromArgb(255, 140, 66), Red = Color.FromArgb(255, 99, 99),
-        Cyan = Color.FromArgb(59, 232, 255), Purple = Color.FromArgb(167, 139, 250);
+        Cyan = Color.FromArgb(46, 236, 255), Purple = Color.FromArgb(184, 140, 255);
     static readonly Color[] Rainbow = [Color.FromArgb(255, 79, 154), Gold, Green, Cyan, Color.FromArgb(143, 123, 255), Color.FromArgb(255, 120, 80)];
 
     static readonly string Family = FontFamily.Families.Any(f => f.Name == "Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
@@ -44,7 +44,7 @@ class Island : Form
     bool hover, dragged, dragging;
     Point dragFrom;
     string? message;
-    DateTime messageUntil, lapStart, partyUntil;
+    DateTime messageUntil, lapStart, partyUntil, glowStart;
     RectangleF gearRect, weekRect; // logical, relative to the pill
     float alpha = 1; // whole-window fade for show / hide
     bool closing;
@@ -131,6 +131,8 @@ class Island : Form
             if (lap) lapStart = now;
             if (say != null) { message = say; messageUntil = now + SayTime; }
             if (party && settings.Celebrate) partyUntil = now + SayTime;
+            // Goal glow: when a goal completes, and on each lap once something is complete
+            if (Done(s).Count > Done(before).Count || lap && Done(s).Count > 0) glowStart = now;
         }
         Kick();
     }
@@ -154,6 +156,26 @@ class Island : Form
     bool Saying => message != null && DateTime.Now < messageUntil;
     bool Lapping => DateTime.Now - lapStart < LapTime;
     bool Party => DateTime.Now < partyUntil;
+    bool Glowing => DateTime.Now - glowStart < GlowTime;
+
+    // Colours of the goals already met: today, this week, this month (when the monthly bar is on).
+    static List<Color> Done(IslandState? s)
+    {
+        var c = new List<Color>();
+        if (s == null || s.Error != null) return c;
+        if (s.S.Left == TimeSpan.Zero && s.S.Worked > TimeSpan.Zero) c.Add(Green);
+        if (s.WeekRequired > TimeSpan.Zero && s.WeekWorked >= s.WeekRequired) c.Add(Cyan);
+        if (s.ShowMonth && s.MonthRequired > TimeSpan.Zero && s.MonthWorked >= s.MonthRequired) c.Add(Purple);
+        return c;
+    }
+
+    // Leaving the full view: fold back into the pill, with the goal glow if anything is complete.
+    void Unhover()
+    {
+        hover = false;
+        if (Done(st).Count > 0) glowStart = DateTime.Now;
+        Kick();
+    }
 
     List<(string Label, double Ratio, string Value, Color Color)> Rows()
     {
@@ -168,7 +190,7 @@ class Island : Form
 
     SizeF Target() =>
         closing ? new(PillH, PillH)
-        : hover ? new(FullW, PillH + 8 + Rows().Count * RowH + 34)
+        : hover ? new(FullW, PillH + Inner + Rows().Count * RowH + FootH + Outer)
         : st?.Warn != null || st?.Error != null || Saying ? new(BigW, BigH)
         : new(PillWidth(), PillH);
 
@@ -198,7 +220,7 @@ class Island : Form
 
     void Step()
     {
-        if (hover && !(ContextMenuStrip?.Visible ?? false) && !screenRect.Contains(Cursor.Position)) hover = false;
+        if (hover && !(ContextMenuStrip?.Visible ?? false) && !screenRect.Contains(Cursor.Position)) Unhover();
         var t = Target();
         static float Ease(float from, float to) => Math.Abs(to - from) < .5f ? to : from + (to - from) * .22f;
         size = new(Ease(size.Width, t.Width), Ease(size.Height, t.Height));
@@ -213,7 +235,7 @@ class Island : Form
             return;
         }
         Render();
-        if (size == t && alpha == ta && ax == tax && ay == tay && !Lapping && !Party && !Saying && st?.Warn == null) anim.Stop();
+        if (size == t && alpha == ta && ax == tax && ay == tay && !Lapping && !Party && !Glowing && !Saying && st?.Warn == null) anim.Stop();
     }
 
     // ---- input ----
@@ -223,7 +245,7 @@ class Island : Form
     protected override void OnMouseLeave(EventArgs e)
     {
         base.OnMouseLeave(e);
-        if (!screenRect.Contains(Cursor.Position)) { hover = false; Kick(); }
+        if (!screenRect.Contains(Cursor.Position)) Unhover();
     }
 
     protected override void OnMouseDown(MouseEventArgs e)
@@ -299,6 +321,7 @@ class Island : Form
             using var sb = new SolidBrush(Color.FromArgb(7, 0, 0, 0));
             g.FillPath(sb, sp);
         }
+        Glow(g, r, rad);
         using var pill = Round(r, rad);
         using (var fill = new SolidBrush(Ink)) g.FillPath(fill, pill);
         Rim(g, pill, r);
@@ -307,6 +330,33 @@ class Island : Form
         g.TranslateTransform(M, M);
         Content(g);
         g.Restore(state);
+    }
+
+    // Soft halo in the completed goals' colours, swelling in and out over GlowTime.
+    void Glow(Graphics g, RectangleF r, float rad)
+    {
+        var t = (DateTime.Now - glowStart) / GlowTime;
+        var colors = Done(st);
+        if (t is < 0 or >= 1 || colors.Count == 0) return;
+        var k = Math.Sin(Math.PI * t);
+        for (var i = M - 1; i >= 1; i--)
+        {
+            var a = (int)(k * 16 * (1 - i / M) + k * 3);
+            using var path = Round(RectangleF.Inflate(r, i, i), rad + i);
+            using Brush b = colors.Count == 1 ? new SolidBrush(Color.FromArgb(a, colors[0])) : Blend(RectangleF.Inflate(r, M, M), colors, a);
+            g.FillPath(b, path);
+        }
+    }
+
+    static LinearGradientBrush Blend(RectangleF r, List<Color> colors, int alpha)
+    {
+        var b = new LinearGradientBrush(r, colors[0], colors[^1], LinearGradientMode.Horizontal);
+        b.InterpolationColors = new ColorBlend
+        {
+            Colors = colors.Select(c => Color.FromArgb(alpha, c)).ToArray(),
+            Positions = colors.Select((_, i) => i / (float)(colors.Count - 1)).ToArray(),
+        };
+        return b;
     }
 
     void Rim(Graphics g, GraphicsPath pill, RectangleF r)
@@ -384,21 +434,25 @@ class Island : Form
 
         if (hover)
         {
-            var y = extra + 4;
+            // Details block: even padding all round, a hairline between it and the header row.
+            var divider = vy == 0 ? PillH : size.Height - PillH;
+            using (var hl = new Pen(Color.FromArgb(22, 255, 255, 255))) g.DrawLine(hl, Edge, divider, w - Edge, divider);
+            const float valueW = 96, barX = 96;
+            var y = vy == 0 ? PillH + Inner : Outer;
             foreach (var (label, rr, value, col) in Rows())
             {
-                DrawText(g, label, Small, Text2, 16, y + RowH / 2);
-                var vw = g.MeasureString(value, Small).Width;
-                DrawText(g, value, Small, Text1, w - 16 - vw, y + RowH / 2);
-                var bar = new RectangleF(96, y + RowH / 2 - 3, w - 96 - 28 - 96, 6);
-                Bar(g, bar, rr, col);
+                var mid = y + RowH / 2;
+                DrawText(g, label, Small, Text2, Edge, mid);
+                var vw = g.MeasureString(value, Small, PointF.Empty, StringFormat.GenericTypographic).Width;
+                DrawText(g, value, Small, Text1, w - Edge - vw, mid);
+                Bar(g, new RectangleF(barX, mid - 3, w - Edge - valueW - 12 - barX, 6), rr, col);
                 y += RowH;
             }
             var foot = s.Left == TimeSpan.Zero ? $"Done · idle {Calc.Hm(s.Idle)}" : $"Finish {s.FinishAt:h:mm tt} · idle {Calc.Hm(s.Idle)}";
             if (st.Manual > TimeSpan.Zero) foot += $" · +{(int)st.Manual.TotalMinutes}m manual";
-            DrawText(g, foot, Small, Text2, 16, y + 16);
-            weekRect = new RectangleF(w - 66, y + 4, 24, 24);
-            gearRect = new RectangleF(w - 38, y + 4, 24, 24);
+            DrawText(g, foot, Small, Text2, Edge, y + FootH / 2);
+            gearRect = new RectangleF(w - Edge - 24, y + FootH / 2 - 12, 24, 24);
+            weekRect = new RectangleF(gearRect.X - 30, gearRect.Y, 24, 24);
             DrawIcon(g, "", weekRect); // calendar
             DrawIcon(g, "", gearRect); // settings
         }
@@ -435,8 +489,10 @@ class Island : Form
         if (r.Width <= r.Height) return; // view still growing: no room for a bar yet
         using (var tb = new SolidBrush(Track)) using (var tp = Round(r, r.Height / 2)) g.FillPath(tb, tp);
         if (ratio <= 0) return;
+        var fill = r with { Width = Math.Max(r.Height, (float)(r.Width * Math.Min(ratio, 1))) };
+        using (var gb = new SolidBrush(Color.FromArgb(50, c))) using (var gp = Round(RectangleF.Inflate(fill, 2, 2), r.Height / 2 + 2)) g.FillPath(gb, gp); // neon halo
         using var fb = new SolidBrush(c);
-        using var fp = Round(r with { Width = Math.Max(r.Height, (float)(r.Width * Math.Min(ratio, 1))) }, r.Height / 2);
+        using var fp = Round(fill, r.Height / 2);
         g.FillPath(fb, fp);
     }
 
@@ -510,5 +566,11 @@ class Island : Form
         check(Moments(S(505), S(512), 30, daily) is (true, "8:30 done · you're free to go", true), "island done laps");
         check(Moments(S(512), S(520), 30, daily) is (_, null, false), "island done once");
         check(Moments(S(400), S(5), 30, daily) is (false, null, false), "island new day quiet");
+        IslandState G(int day, int week, int month, bool showMonth = true) =>
+            new(S(day), daily, TimeSpan.FromMinutes(week), TimeSpan.FromMinutes(2550), TimeSpan.FromMinutes(month), TimeSpan.FromMinutes(9480),
+                true, showMonth, 0, TimeSpan.Zero, null, null);
+        check(Done(G(100, 1000, 1000)).Count == 0, "glow nothing done");
+        check(Done(G(510, 1000, 9500)) is [var d1, var m1] && d1 == Green && m1 == Purple, "glow day + month");
+        check(Done(G(100, 2600, 9500, showMonth: false)) is [var w1] && w1 == Cyan, "glow week, month bar off");
     }
 }
