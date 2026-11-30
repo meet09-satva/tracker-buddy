@@ -39,13 +39,22 @@ static partial class ManualLogs
         {
             static string D(DateTime d) => d.ToString("dd MMM ,yyyy", CultureInfo.InvariantCulture); // "15 Sep ,2026"
             var range = Uri.EscapeDataString($"{D(from)} - {D(to)}");
-            var url = $"{BaseUrl}/TimeSheetManagement/ManageTimeLogs?btnSearch=Search&UserId={userId}&UserIdList={userId}&FillterDate={range}";
-            using var req = new HttpRequestMessage(HttpMethod.Get, url);
-            req.Headers.TryAddWithoutValidation("Authorization", "bearer " + token);
-            req.Headers.TryAddWithoutValidation("X-Requested-With", "XMLHttpRequest");
-            using var resp = await Http.SendAsync(req);
-            if (!resp.IsSuccessStatusCode) return new();
-            return Parse(await resp.Content.ReadAsStringAsync());
+            // The grid pages at ~100 rows, newest first: a busy month spills its oldest days onto page 2+.
+            // ponytail: 20-page cap (~2000 rows) so a markup change can't loop forever.
+            var rows = new List<Work>();
+            for (var page = 1; page <= 20; page++)
+            {
+                var url = $"{BaseUrl}/TimeSheetManagement/ManageTimeLogs?btnSearch=Search&UserId={userId}&UserIdList={userId}&FillterDate={range}&page={page}";
+                using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                req.Headers.TryAddWithoutValidation("Authorization", "bearer " + token);
+                req.Headers.TryAddWithoutValidation("X-Requested-With", "XMLHttpRequest");
+                using var resp = await Http.SendAsync(req);
+                if (!resp.IsSuccessStatusCode) return new(); // partial month would undercount; show tracked-only instead
+                var html = await resp.Content.ReadAsStringAsync();
+                rows.AddRange(Parse(html));
+                if (!HasPage(html, page + 1)) break;
+            }
+            return rows;
         }
         catch { return new(); } // offline / DNS / TLS: skip the overlay this cycle
     }
@@ -70,6 +79,8 @@ static partial class ManualLogs
         }
         return rows;
     }
+
+    public static bool HasPage(string html, int page) => Regex.IsMatch(html, $"[?&;]page={page}\""); // "&amp;page=2" - boundary so page=12 isn't page=2
 
     public static Dictionary<DateTime, TimeSpan> ByDay(IEnumerable<Work> rows) =>
         rows.GroupBy(r => r.Date).ToDictionary(g => g.Key, g => g.Aggregate(TimeSpan.Zero, (sum, r) => sum + r.Dur));
@@ -98,5 +109,7 @@ static partial class ManualLogs
         if (byDay[new DateTime(2026, 9, 15)] != TimeSpan.FromMinutes(40)) throw new Exception("FAIL: manual 15th");
         if (byDay[new DateTime(2026, 9, 14)] != TimeSpan.FromMinutes(20)) throw new Exception("FAIL: manual 14th");
         if (Parse("<tr><td>nope</td></tr>").Count != 0) throw new Exception("FAIL: junk rows ignored");
+        var pager = """<li><a href="/TimeSheetManagement/ManageTimeLogs?btnSearch=Search&amp;page=2">2</a></li>""";
+        if (!HasPage(pager, 2) || HasPage(pager, 3) || HasPage(pager, 12)) throw new Exception("FAIL: pager");
     }
 }
