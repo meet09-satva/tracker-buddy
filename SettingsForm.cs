@@ -10,10 +10,10 @@ class SettingsForm : Form
 {
     static Palette P => Theme.P;
     static Color FieldBg => Theme.IsDark ? Theme.P.Bg : Color.FromArgb(241, 242, 245);
-    static readonly string Text1 = Has("Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
-    static readonly string Semi = Has("Segoe UI Semibold") ? "Segoe UI Semibold" : "Segoe UI";
+    internal static readonly string Text1 = Has("Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
+    internal static readonly string Semi = Has("Segoe UI Semibold") ? "Segoe UI Semibold" : "Segoe UI";
     static bool Has(string f) => FontFamily.Families.Any(x => x.Name == f);
-    static readonly Font Title = new(Semi, 10f), Caption = new(Text1, 8.5f), Body = new(Semi, 10f), SectionF = new(Semi, 9f),
+    internal static readonly Font Title = new(Semi, 10f), Caption = new(Text1, 8.5f), Body = new(Semi, 10f), SectionF = new(Semi, 9f),
         Head = new(Semi, 16f), Tiny = new(Text1, 8.5f), SegOff = new(Text1, 9.5f);
 
     readonly float sc;
@@ -168,7 +168,7 @@ class SettingsForm : Form
         return p;
     }
 
-    static GraphicsPath Round(RectangleF r, float rad)
+    internal static GraphicsPath Round(RectangleF r, float rad)
     {
         var p = new GraphicsPath();
         var d = Math.Min(rad * 2, Math.Min(r.Width, r.Height));
@@ -181,14 +181,14 @@ class SettingsForm : Form
         return p;
     }
 
-    static Graphics Smooth(Graphics g)
+    internal static Graphics Smooth(Graphics g)
     {
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
         return g;
     }
 
-    static void Center(Graphics g, string text, Font f, Color c, RectangleF r)
+    internal static void Center(Graphics g, string text, Font f, Color c, RectangleF r)
     {
         using var b = new SolidBrush(c);
         using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
@@ -197,7 +197,7 @@ class SettingsForm : Form
 
     // ---- controls ----
 
-    abstract class Painted : Control
+    internal abstract class Painted : Control
     {
         protected readonly float sc;
         protected int S(float px) => (int)Math.Round(px * sc);
@@ -210,7 +210,7 @@ class SettingsForm : Form
     }
 
     // Rounded card; its rows sit inside the rounded edge and it draws the hairlines between them.
-    class CardPanel : Painted
+    internal class CardPanel : Painted
     {
         public CardPanel(float sc) : base(sc) { BackColor = P.Window; }
         protected override void OnPaint(PaintEventArgs e)
@@ -256,9 +256,11 @@ class SettingsForm : Form
         }
     }
 
-    class Header : Painted
+    internal class Header : Painted
     {
-        public Header(float sc) : base(sc) { BackColor = P.Window; }
+        string title, sub;
+        public void Set(string title, string sub) { (this.title, this.sub) = (title, sub); Invalidate(); }
+        public Header(float sc, string title = "Settings", string? sub = null) : base(sc) { BackColor = P.Window; (this.title, this.sub) = (title, sub ?? $"Tracker Buddy {Updater.Version}"); }
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = Smooth(e.Graphics);
@@ -272,8 +274,8 @@ class SettingsForm : Form
             using (var ring = new Pen(green, S(1.6f))) g.DrawEllipse(ring, pill.Right - S(11), pill.Y + S(3.5f), S(7), S(7));
             using var t = new SolidBrush(P.Fg);
             using var c = new SolidBrush(P.Sub);
-            g.DrawString("Settings", Head, t, logo.Right + S(12), S(4));
-            g.DrawString($"Tracker Buddy {Updater.Version}", Tiny, c, logo.Right + S(14), S(34));
+            g.DrawString(title, Head, t, logo.Right + S(12), S(4));
+            g.DrawString(sub, Tiny, c, logo.Right + S(14), S(34));
         }
     }
 
@@ -367,10 +369,11 @@ class SettingsForm : Form
         }
     }
 
-    class Segmented : Painted
+    internal class Segmented : Painted
     {
         readonly string[] items;
         public string Selected { get; private set; }
+        public event Action<string>? Changed;
         public Segmented(string[] items, string selected, float sc) : base(sc)
         {
             this.items = items;
@@ -382,7 +385,7 @@ class SettingsForm : Form
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
-            for (var i = 0; i < items.Length; i++) if (Seg(i).Contains(e.Location)) { Selected = items[i]; Invalidate(); }
+            for (var i = 0; i < items.Length; i++) if (Seg(i).Contains(e.Location) && Selected != items[i]) { Selected = items[i]; Invalidate(); Changed?.Invoke(Selected); }
         }
         protected override void OnPaint(PaintEventArgs e)
         {
