@@ -4,7 +4,8 @@ using Microsoft.Win32;
 namespace TrackerBuddy;
 
 record Palette(Color Bg, Color Window, Color Border, Color Fg, Color Sub, Color Faint, Color Track, Color Field, Color Header,
-    Color Green, Color Orange, Color Red, Color Blue, Color Accent, Color Purple, Color Button);
+    Color Green, Color Orange, Color Red, Color Blue, Color Accent, Color Purple, Color Button,
+    Color Card, Color Line, Color Brand, Color BrandInk);
 
 // One place for every color. "System" follows the Windows app theme (Settings → Personalization → Colors).
 static class Theme
@@ -15,7 +16,8 @@ static class Theme
         Track: Color.FromArgb(54, 54, 62), Field: Color.FromArgb(45, 45, 52), Header: Color.FromArgb(45, 45, 52),
         Green: Color.FromArgb(108, 203, 95), Orange: Color.FromArgb(255, 170, 68), Red: Color.FromArgb(255, 99, 99),
         Blue: Color.FromArgb(96, 205, 255), Accent: Color.FromArgb(0, 183, 195), Purple: Color.FromArgb(167, 139, 250),
-        Button: Color.FromArgb(0, 120, 212));
+        Button: Color.FromArgb(0, 120, 212),
+        Card: Color.FromArgb(42, 42, 47), Line: Color.FromArgb(54, 54, 61), Brand: Color.FromArgb(52, 255, 160), BrandInk: Color.FromArgb(6, 33, 15));
 
     static readonly Palette LightP = new(
         Bg: Color.FromArgb(250, 250, 252), Window: Color.FromArgb(243, 243, 246), Border: Color.FromArgb(206, 206, 214),
@@ -23,7 +25,8 @@ static class Theme
         Track: Color.FromArgb(224, 224, 230), Field: Color.FromArgb(255, 255, 255), Header: Color.FromArgb(228, 228, 234),
         Green: Color.FromArgb(34, 150, 60), Orange: Color.FromArgb(200, 110, 0), Red: Color.FromArgb(205, 45, 45),
         Blue: Color.FromArgb(0, 110, 200), Accent: Color.FromArgb(0, 135, 145), Purple: Color.FromArgb(118, 84, 226),
-        Button: Color.FromArgb(0, 103, 192));
+        Button: Color.FromArgb(0, 103, 192),
+        Card: Color.White, Line: Color.FromArgb(227, 229, 234), Brand: Color.FromArgb(15, 184, 116), BrandInk: Color.White);
 
     public static Palette P { get; private set; } = DarkP;
     public static bool IsDark => P == DarkP;

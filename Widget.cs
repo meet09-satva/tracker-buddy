@@ -388,6 +388,7 @@ class Widget : Form
 
         // Safety net: collapse if the mouse left while a menu was open.
         if (expanded && !menu.Visible && !Bounds.Contains(Cursor.Position) && bits.Count == 0) SetExpanded(false);
+        island.CheckHover();
     }
 
     void Alerts(Status s, DateTime now)

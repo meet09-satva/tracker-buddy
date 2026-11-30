@@ -20,7 +20,7 @@ class Island : Form
     const float M = 16, PillW = 300, PillH = 44, BigW = 380, BigH = 92, FullW = 400, RowH = 28, FootH = 30, Inner = 8, Outer = 14, Edge = 18;
     static readonly TimeSpan GlowTime = TimeSpan.FromSeconds(2.6), LapTime = TimeSpan.FromSeconds(2.4), SayTime = TimeSpan.FromSeconds(4), Fifteen = TimeSpan.FromMinutes(15);
 
-    static readonly Color Ink = Color.FromArgb(10, 10, 12), Text1 = Color.White, Text2 = Color.FromArgb(154, 154, 168),
+    static readonly Color Ink = Color.FromArgb(10, 10, 12), Text1 = Color.White, Text2 = Color.FromArgb(178, 178, 192),
         Track = Color.FromArgb(42, 42, 48), Green = Color.FromArgb(52, 255, 150), Amber = Color.FromArgb(255, 179, 71),
         Gold = Color.FromArgb(255, 210, 62), Orange = Color.FromArgb(255, 140, 66), Red = Color.FromArgb(255, 99, 99),
         Cyan = Color.FromArgb(46, 236, 255), Purple = Color.FromArgb(184, 140, 255);
@@ -28,9 +28,13 @@ class Island : Form
 
     static readonly string Family = FontFamily.Families.Any(f => f.Name == "Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
     static readonly string IconFamily = FontFamily.Families.Any(f => f.Name == "Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
-    static readonly Font Time = Px(16, FontStyle.Bold), Sub = Px(13), Msg = Px(13.5f), Small = Px(12), Icons = new(IconFamily, 14, GraphicsUnit.Pixel);
+    static readonly Font Time = Px(17, FontStyle.Bold), Sub = Semi(13.5f), Msg = Semi(13.5f), Small = Semi(12.5f), Icons = new(IconFamily, 14, GraphicsUnit.Pixel);
 
     static Font Px(float size, FontStyle style = FontStyle.Regular) => new(Family, size, style, GraphicsUnit.Pixel);
+
+    // Semibold reads clearly at a glance on black without looking heavy.
+    static Font Semi(float size) => FontFamily.Families.Any(f => f.Name == "Segoe UI Semibold")
+        ? new("Segoe UI Semibold", size, FontStyle.Regular, GraphicsUnit.Pixel) : Px(size, FontStyle.Bold);
 
     readonly Settings settings;
     readonly Action openSettings, openWeek;
@@ -80,6 +84,12 @@ class Island : Form
     protected override void OnShown(EventArgs e) { base.OnShown(e); Render(); }
 
     public bool Shown => Visible && !closing;
+
+    // Safety net from the 5 s timer: fold the full view if the mouse left while a dialog or menu had it.
+    public void CheckHover()
+    {
+        if (hover && !(ContextMenuStrip?.Visible ?? false) && !screenRect.Contains(Cursor.Position)) Unhover();
+    }
 
     void Snap(Rectangle wa)
     {
@@ -184,7 +194,7 @@ class Island : Form
         rows.Add(("Today", Ratio(st.S.Worked, st.Daily), $"{Calc.Hm(st.S.Worked)} / {Calc.Hm(st.Daily)}", StateColor()));
         if (st.ShowWeek) rows.Add(("Week", Ratio(st.WeekWorked, st.WeekRequired), $"{Calc.Hm(st.WeekWorked)} / {Calc.Hm(st.WeekRequired)}", Cyan));
         if (st.ShowMonth) rows.Add(($"{DateTime.Today:MMMM}", Ratio(st.MonthWorked, st.MonthRequired), $"{Calc.Hm(st.MonthWorked)} / {Calc.Hm(st.MonthRequired)}", Purple));
-        rows.Add(("Flexi", st.FlexiMonth / (double)Settings.FlexiMax, $"{Calc.Hm(TimeSpan.FromMinutes(st.FlexiMonth))} / {Calc.Hm(TimeSpan.FromMinutes(Settings.FlexiMax))}", Amber));
+        rows.Add(("Flexi", double.NaN, $"{Calc.Hm(TimeSpan.FromMinutes(st.FlexiMonth))} / {Calc.Hm(TimeSpan.FromMinutes(Settings.FlexiMax))}", Amber));
         return rows;
     }
 
@@ -209,7 +219,7 @@ class Island : Form
         return st.Error != null ? "can't read the tracker"
             : st.Warn != null ? "idle"
             : s.Left == TimeSpan.Zero ? $"done · +{Calc.Hm(s.Worked - st.Daily)}"
-            : !s.Running ? "stopped" : $"{Calc.Hm(s.Left)} left";
+            : !s.Running ? "stopped" : Calc.Hm(s.Left);
     }
 
     void Kick()
@@ -273,8 +283,8 @@ class Island : Form
         dragging = false;
         if (dragged) { Drop(); return; }
         var p = Logical(e.Location);
-        if (gearRect.Contains(p)) openSettings();
-        else if (weekRect.Contains(p)) openWeek();
+        if (gearRect.Contains(p)) { Unhover(); openSettings(); }
+        else if (weekRect.Contains(p)) { Unhover(); openWeek(); }
     }
 
     // Client pixel → logical point inside the pill
@@ -486,7 +496,7 @@ class Island : Form
 
     static void Bar(Graphics g, RectangleF r, double ratio, Color c)
     {
-        if (r.Width <= r.Height) return; // view still growing: no room for a bar yet
+        if (r.Width <= r.Height || double.IsNaN(ratio)) return; // still growing, or a text-only row
         using (var tb = new SolidBrush(Track)) using (var tp = Round(r, r.Height / 2)) g.FillPath(tb, tp);
         if (ratio <= 0) return;
         var fill = r with { Width = Math.Max(r.Height, (float)(r.Width * Math.Min(ratio, 1))) };
