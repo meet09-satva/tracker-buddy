@@ -244,7 +244,7 @@ class Island : Form
             return;
         }
         Render();
-        if (size == t && alpha == ta && ax == tax && ay == tay && !Lapping && !Party && !Glowing && !Saying && st?.Warn == null) anim.Stop();
+        if (size == t && alpha == ta && ax == tax && ay == tay && !hover && !Lapping && !Party && !Glowing && !Saying && st?.Warn == null) anim.Stop(); // hover keeps the sky twinkling
     }
 
     // ---- input ----
@@ -421,6 +421,7 @@ class Island : Form
         var c = StateColor();
         var head = vy == 0 ? 0 : size.Height - PillH; // header on the anchored edge
         var extra = vy == 0 ? PillH : 0;              // where rows / message start
+        if (hover) Sky(g, w, size.Height);
         var state = g.Save();
         g.TranslateTransform(0, head);
 
@@ -475,6 +476,49 @@ class Island : Form
                 using var b = new SolidBrush(Color.FromArgb(a, 215, 215, 224));
                 g.DrawString(text, Msg, b, new RectangleF(16, vy == 0 ? PillH : size.Height - BigH + 8, w - 32, BigH - PillH - 8), new StringFormat { Trimming = StringTrimming.EllipsisCharacter });
             }
+        }
+    }
+
+    // Hover background: night sky + glitter. Still stars, a quarter of them twinkling, fine glitter specks and
+    // a few four-point sparkles. Fixed seed, so the sky is the same every time. Fades in as the view opens.
+    record struct Speck(float X, float Y, float Size, float Alpha, float Speed, float Phase, int Kind); // 0 star, 1 twinkle star, 2 glitter, 3 sparkle
+    static readonly Speck[] Specks = MakeSpecks();
+    static Speck[] MakeSpecks()
+    {
+        var r = new Random(11);
+        float F() => (float)r.NextDouble();
+        var list = new List<Speck>();
+        for (var i = 0; i < 45; i++) list.Add(new(F(), F(), F() < .1 ? 1.8f : 1.1f, .25f + F() * .45f, 1.2f + F(), F() * 6.3f, F() < .25 ? 1 : 0));
+        for (var i = 0; i < 55; i++) list.Add(new(F(), F(), F() < .15 ? 1.9f : 1f + F() * .6f, .55f + F() * .45f, 2f + F() * 2f, F() * 6.3f, 2));
+        for (var i = 0; i < 6; i++) list.Add(new(.04f + F() * .92f, .05f + F() * .6f, 7, .9f, 1.6f + F(), F() * 6.3f, 3));
+        return [.. list];
+    }
+
+    void Sky(Graphics g, float w, float h)
+    {
+        var full = Target().Height;
+        var k = Math.Clamp((h - PillH) / Math.Max(1, full - PillH), 0, 1); // fade in with the opening
+        if (k <= 0) return;
+        using (var sky = new GraphicsPath())
+        {
+            sky.AddEllipse(w * .2f, -h * .9f, w * 1.3f, h * 1.9f); // glow from the top-right corner
+            using var pb = new PathGradientBrush(sky) { CenterColor = Color.FromArgb((int)(255 * k), 18, 24, 56), SurroundColors = [Color.FromArgb(0, 18, 24, 56)], CenterPoint = new PointF(w * .8f, 0) };
+            g.FillPath(pb, sky);
+        }
+        var t = Environment.TickCount64 / 1000.0;
+        foreach (var sp in Specks)
+        {
+            var tw = sp.Kind == 0 ? 1 : .15 + .85 * (.5 + .5 * Math.Sin(t * sp.Speed + sp.Phase));
+            var a = (int)(255 * sp.Alpha * tw * k);
+            if (a <= 4) continue;
+            var (x, y) = (sp.X * w, sp.Y * h);
+            using var b = new SolidBrush(Color.FromArgb(a, sp.Kind == 2 ? Color.FromArgb(230, 232, 255) : Color.White));
+            if (sp.Kind < 3) { g.FillEllipse(b, x, y, sp.Size, sp.Size); continue; }
+            var len = (float)(sp.Size * (.5 + .5 * tw));
+            using var pen = new Pen(b, 1);
+            g.DrawLine(pen, x - len / 2, y, x + len / 2, y);
+            g.DrawLine(pen, x, y - len / 2, x, y + len / 2);
+            g.FillEllipse(b, x - 1, y - 1, 2, 2);
         }
     }
 
