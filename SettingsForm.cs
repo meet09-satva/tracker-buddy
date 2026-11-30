@@ -258,6 +258,12 @@ class SettingsForm : Form
 
     internal class Header : Painted
     {
+        static readonly Bitmap? AppLogo = LoadLogo();
+        static Bitmap? LoadLogo()
+        {
+            try { return Icon.ExtractIcon(Environment.ProcessPath!, 0, 128)?.ToBitmap(); }
+            catch { return null; }
+        }
         string title, sub;
         public void Set(string title, string sub) { (this.title, this.sub) = (title, sub); Invalidate(); }
         public Header(float sc, string title = "Settings", string? sub = null) : base(sc) { BackColor = P.Window; (this.title, this.sub) = (title, sub ?? $"Tracker Buddy {Updater.Version}"); }
@@ -266,12 +272,20 @@ class SettingsForm : Form
             var g = Smooth(e.Graphics);
             g.Clear(P.Window);
             var logo = new RectangleF(0, S(8), S(40), S(40));
+            if (AppLogo != null) // the app's own icon, same as the taskbar and title bar
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.DrawImage(AppLogo, logo);
+            }
+            else
+            {
             using (var lp = Round(logo, S(12))) using (var lb = new SolidBrush(Color.FromArgb(8, 8, 10))) g.FillPath(lb, lp);
             var green = Color.FromArgb(52, 255, 160);
             var pill = new RectangleF(logo.X + S(5), logo.Y + S(13), S(30), S(14));
             using (var pp = Round(pill, S(7))) using (var pen = new Pen(Color.FromArgb(150, green))) g.DrawPath(pen, pp);
             using (var dot = new SolidBrush(green)) g.FillEllipse(dot, pill.X + S(4), pill.Y + S(5), S(4), S(4));
             using (var ring = new Pen(green, S(1.6f))) g.DrawEllipse(ring, pill.Right - S(11), pill.Y + S(3.5f), S(7), S(7));
+            }
             using var t = new SolidBrush(P.Fg);
             using var c = new SolidBrush(P.Sub);
             g.DrawString(title, Head, t, logo.Right + S(12), S(4));
