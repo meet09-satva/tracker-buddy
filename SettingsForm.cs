@@ -2,8 +2,8 @@ namespace TrackerBuddy;
 
 class SettingsForm : Form
 {
-    static readonly Color Bg = Color.FromArgb(32, 32, 36), Field = Color.FromArgb(45, 45, 52), Fg = Color.FromArgb(240, 240, 245),
-        Sub = Color.FromArgb(160, 160, 172), Accent = Color.FromArgb(0, 120, 212);
+    static Color Bg => Theme.P.Window; static Color Field => Theme.P.Field; static Color Fg => Theme.P.Fg;
+    static Color Sub => Theme.P.Sub; static Color Accent => Theme.P.Button;
 
     Keys hotkey;
 
@@ -61,9 +61,19 @@ class SettingsForm : Form
         Span(weekBar);
         var monthBar = Check("Show monthly goal in the card (dedicated projects)", s.ShowMonthlyBar);
         Span(monthBar);
+        var celebrate = Check("Celebrate with confetti when the daily target is reached", s.Celebrate);
+        Span(celebrate);
+        var theme = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150, BackColor = Field, ForeColor = Fg, FlatStyle = FlatStyle.Flat };
+        theme.Items.AddRange(["System", "Light", "Dark"]);
+        theme.SelectedItem = theme.Items.Contains(s.Theme) ? s.Theme : "System";
+        Row("Theme", theme);
+        var look = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150, BackColor = Field, ForeColor = Fg, FlatStyle = FlatStyle.Flat };
+        look.Items.AddRange(["Top island", "Classic"]);
+        look.SelectedIndex = s.Look == "Classic" ? 1 : 0;
+        Row("Look", look);
 
         var save = Btn("Save", Accent);
-        var cancel = Btn("Cancel", Field);
+        var cancel = Btn("Cancel", Field, Fg);
         cancel.DialogResult = DialogResult.Cancel;
         save.Click += (_, _) =>
         {
@@ -79,6 +89,9 @@ class SettingsForm : Form
             s.MergeManual = manual.Checked;
             s.ShowWeeklyBar = weekBar.Checked;
             s.ShowMonthlyBar = monthBar.Checked;
+            s.Celebrate = celebrate.Checked;
+            s.Theme = (string)theme.SelectedItem!;
+            s.Look = look.SelectedIndex == 1 ? "Classic" : "Island";
             DialogResult = DialogResult.OK;
         };
         var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill, Margin = new Padding(0, 16, 0, 0) };
@@ -89,6 +102,8 @@ class SettingsForm : Form
         CancelButton = cancel;
         Controls.Add(grid);
     }
+
+    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.TitleBar(this); }
 
     static int Minutes(NumericUpDown h, NumericUpDown m) => (int)h.Value * 60 + (int)m.Value;
 
@@ -115,9 +130,9 @@ class SettingsForm : Form
 
     static CheckBox Check(string text, bool on) => new() { Text = text, Checked = on, AutoSize = true, ForeColor = Fg, Margin = new Padding(3, 6, 3, 0) };
 
-    static Button Btn(string text, Color back)
+    static Button Btn(string text, Color back, Color? fore = null)
     {
-        var b = new Button { Text = text, AutoSize = true, BackColor = back, ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Padding = new Padding(10, 2, 10, 2), Margin = new Padding(8, 0, 0, 0) };
+        var b = new Button { Text = text, AutoSize = true, BackColor = back, ForeColor = fore ?? Color.White, FlatStyle = FlatStyle.Flat, Padding = new Padding(10, 2, 10, 2), Margin = new Padding(8, 0, 0, 0) };
         b.FlatAppearance.BorderSize = 0;
         return b;
     }

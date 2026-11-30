@@ -171,6 +171,18 @@ static class Calc
         st.SetHalfDay(mon.AddDays(1), true);
         Check(st.WeeklyFor(mon) == Min(2400), "half day keeps week override");
 
+        // Flexi leave: 2:00 a month, cuts the day, week and month targets; never on a half day
+        var fl = new Settings();
+        var nov2 = new DateTime(2026, 11, 2);
+        Check(fl.SetFlexi(nov2, 45) && fl.Daily(nov2) == Min(465) && fl.WeeklyFor(nov2) == Min(2505), "flexi cuts day + week");
+        Check(fl.MonthlyFor(nov2) == Min(160 * 60 - 45) && fl.FlexiAvailable(nov2.AddDays(1)) == 75, "flexi month");
+        Check(!fl.SetFlexi(nov2.AddDays(1), 90) && fl.SetFlexi(nov2.AddDays(1), 75), "flexi capped at 2:00");
+        Check(fl.SetFlexi(nov2, 30) && fl.FlexiInMonth(nov2) == 105, "flexi change own day");
+        Check(fl.SetFlexi(new DateTime(2026, 12, 1), 120), "flexi resets next month");
+        Check(!fl.SetHalfDay(nov2, true) && !fl.HalfDay(nov2), "no half day on flexi day");
+        Check(fl.SetHalfDay(nov2.AddDays(2), true) && !fl.SetFlexi(nov2.AddDays(2), 15) && fl.FlexiAvailable(nov2.AddDays(2)) == 0, "no flexi on half day");
+        Check(fl.SetFlexi(nov2, 0) && fl.FlexiOn(nov2) == 0 && fl.Daily(nov2) == Min(510), "flexi removed");
+
         // After stop the DB end is updated; must not double count with the persist minutes
         today[2] = new(3, T(11, 4), T(11, 43));
         Check(Compute(today, 3, 39, false, T(12, 0), DefaultDaily).Worked == Min(70), "no double count");
@@ -193,9 +205,10 @@ static class Calc
         Check(Signed(Min(-65)) == "−1:05" && Signed(Min(12)) == "+0:12" && Hm(Min(2550)) == "42:30", "format");
 
         ManualLogs.SelfTest();
+        Island.SelfTest(Check);
     }
 
-    static void Check(bool ok, string name)
+    public static void Check(bool ok, string name)
     {
         if (!ok) throw new Exception("FAIL: " + name);
     }

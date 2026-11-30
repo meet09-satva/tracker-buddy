@@ -1,0 +1,423 @@
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Drawing.Text;
+using System.Runtime.InteropServices;
+
+namespace TrackerBuddy;
+
+record IslandState(Status S, TimeSpan Daily, TimeSpan WeekWorked, TimeSpan WeekRequired, TimeSpan MonthWorked, TimeSpan MonthRequired,
+    bool ShowWeek, bool ShowMonth, int FlexiMonth, TimeSpan Manual, string? Warn, string? Error);
+
+// "Top island" look: a black pill at the top-centre of the screen. It stays still unless something happens:
+// one rim lap per N worked minutes, a grow-and-shrink line at each hour / 15 min left / target done,
+// an amber pulsing rim only during the idle warning, and the full view on hover.
+// Drawn with per-pixel alpha (UpdateLayeredWindow) so the rounded edge and shadow stay smooth.
+class Island : Form
+{
+    const int LapEvery = 5; // worked minutes per rim lap; ponytail: fixed for now, make it a setting if people ask
+    const float M = 12, PillW = 300, PillH = 44, BigW = 380, BigH = 92, FullW = 400, RowH = 26;
+    static readonly TimeSpan LapTime = TimeSpan.FromSeconds(2.4), SayTime = TimeSpan.FromSeconds(4), Fifteen = TimeSpan.FromMinutes(15);
+
+    static readonly Color Ink = Color.FromArgb(10, 10, 12), Text1 = Color.White, Text2 = Color.FromArgb(154, 154, 168),
+        Track = Color.FromArgb(42, 42, 48), Green = Color.FromArgb(62, 255, 139), Amber = Color.FromArgb(255, 179, 71),
+        Gold = Color.FromArgb(255, 210, 62), Orange = Color.FromArgb(255, 140, 66), Red = Color.FromArgb(255, 99, 99),
+        Cyan = Color.FromArgb(59, 232, 255), Purple = Color.FromArgb(167, 139, 250);
+    static readonly Color[] Rainbow = [Color.FromArgb(255, 79, 154), Gold, Green, Cyan, Color.FromArgb(143, 123, 255), Color.FromArgb(255, 120, 80)];
+
+    static readonly string Family = FontFamily.Families.Any(f => f.Name == "Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
+    static readonly string IconFamily = FontFamily.Families.Any(f => f.Name == "Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
+    static readonly Font Time = Px(16, FontStyle.Bold), Sub = Px(13), Msg = Px(13.5f), Small = Px(12), Icons = new(IconFamily, 14, GraphicsUnit.Pixel);
+
+    static Font Px(float size, FontStyle style = FontStyle.Regular) => new(Family, size, style, GraphicsUnit.Pixel);
+
+    readonly Settings settings;
+    readonly Action openSettings, openWeek;
+    readonly System.Windows.Forms.Timer anim = new() { Interval = 16 };
+    IslandState? st;
+    SizeF size = new(PillW, PillH);
+    float centerX, top; // physical pixels
+    Rectangle screenRect;
+    bool hover, dragged;
+    Point dragFrom;
+    string? message;
+    DateTime messageUntil, lapStart, partyUntil;
+    RectangleF gearRect, weekRect; // logical, relative to the pill
+
+    public Island(Settings settings, ContextMenuStrip menu, Action openSettings, Action openWeek)
+    {
+        this.settings = settings;
+        this.openSettings = openSettings;
+        this.openWeek = openWeek;
+        FormBorderStyle = FormBorderStyle.None;
+        ShowInTaskbar = false;
+        TopMost = true;
+        StartPosition = FormStartPosition.Manual;
+        ContextMenuStrip = menu;
+        Text = "Tracker Buddy";
+        var wa = Screen.PrimaryScreen!.WorkingArea;
+        centerX = wa.Left + wa.Width / 2f;
+        top = wa.Top + 6;
+        anim.Tick += (_, _) => Step();
+    }
+
+    protected override bool ShowWithoutActivation => true;
+
+    protected override CreateParams CreateParams
+    {
+        get { var cp = base.CreateParams; cp.ExStyle |= 0x80000 | 0x80 | 0x08000000; return cp; } // LAYERED | TOOLWINDOW | NOACTIVATE
+    }
+
+    protected override void OnShown(EventArgs e) { base.OnShown(e); Render(); }
+
+    public void Update(IslandState s)
+    {
+        var before = st;
+        st = s;
+        if (before is { Error: null } && s.Error == null)
+        {
+            var (lap, say, party) = Moments(before.S, s.S, LapEvery, s.Daily);
+            var now = DateTime.Now;
+            if (lap) lapStart = now;
+            if (say != null) { message = say; messageUntil = now + SayTime; }
+            if (party && settings.Celebrate) partyUntil = now + SayTime;
+        }
+        Kick();
+    }
+
+    // What changed between two refreshes: a rim lap when worked time crosses a lap mark while running, when the
+    // tracker starts or stops, and at the target; a line of text at each whole hour / 15 min left / target reached.
+    public static (bool Lap, string? Say, bool Party) Moments(Status a, Status b, int lapMinutes, TimeSpan daily)
+    {
+        var lap = a.Running != b.Running
+            || lapMinutes > 0 && b.Running && (int)(b.Worked.TotalMinutes / lapMinutes) > (int)(a.Worked.TotalMinutes / lapMinutes);
+        if (a.Left > TimeSpan.Zero && b.Left == TimeSpan.Zero) lap = true;
+        if (a.Left > TimeSpan.Zero && b.Left == TimeSpan.Zero) return (lap, $"{Calc.Hm(daily)} done · you're free to go", true);
+        if (a.Left > Fifteen && b.Left <= Fifteen && b.Left > TimeSpan.Zero) return (lap, $"15 minutes left · finish {b.FinishAt:h:mm tt}", false);
+        if (b.Left > TimeSpan.Zero && (int)b.Worked.TotalHours > (int)a.Worked.TotalHours)
+            return (lap, $"Hour {(int)b.Worked.TotalHours} done · finish {b.FinishAt:h:mm tt}", false);
+        return (lap, null, false);
+    }
+
+    // ---- animation ----
+
+    bool Saying => message != null && DateTime.Now < messageUntil;
+    bool Lapping => DateTime.Now - lapStart < LapTime;
+    bool Party => DateTime.Now < partyUntil;
+
+    List<(string Label, double Ratio, string Value, Color Color)> Rows()
+    {
+        var rows = new List<(string, double, string, Color)>();
+        if (st == null) return rows;
+        rows.Add(("Today", Ratio(st.S.Worked, st.Daily), $"{Calc.Hm(st.S.Worked)} / {Calc.Hm(st.Daily)}", StateColor()));
+        if (st.ShowWeek) rows.Add(("Week", Ratio(st.WeekWorked, st.WeekRequired), $"{Calc.Hm(st.WeekWorked)} / {Calc.Hm(st.WeekRequired)}", Cyan));
+        if (st.ShowMonth) rows.Add(($"{DateTime.Today:MMMM}", Ratio(st.MonthWorked, st.MonthRequired), $"{Calc.Hm(st.MonthWorked)} / {Calc.Hm(st.MonthRequired)}", Purple));
+        rows.Add(("Flexi", st.FlexiMonth / (double)Settings.FlexiMax, $"{Calc.Hm(TimeSpan.FromMinutes(st.FlexiMonth))} / {Calc.Hm(TimeSpan.FromMinutes(Settings.FlexiMax))}", Amber));
+        return rows;
+    }
+
+    SizeF Target() =>
+        hover ? new(FullW, PillH + 8 + Rows().Count * RowH + 34)
+        : st?.Warn != null || st?.Error != null || Saying ? new(BigW, BigH)
+        : new(PillW, PillH);
+
+    void Kick()
+    {
+        Render();
+        if (!anim.Enabled) anim.Start();
+    }
+
+    void Step()
+    {
+        if (hover && !(ContextMenuStrip?.Visible ?? false) && !screenRect.Contains(Cursor.Position)) hover = false;
+        var t = Target();
+        static float Ease(float from, float to) => Math.Abs(to - from) < .5f ? to : from + (to - from) * .22f;
+        size = new(Ease(size.Width, t.Width), Ease(size.Height, t.Height));
+        Render();
+        if (size == t && !Lapping && !Party && !Saying && st?.Warn == null) anim.Stop();
+    }
+
+    // ---- input ----
+
+    protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hover = true; Kick(); }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (!screenRect.Contains(Cursor.Position)) { hover = false; Kick(); }
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Button == MouseButtons.Left) { dragFrom = e.Location; dragged = false; }
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        if (e.Button != MouseButtons.Left) { Cursor = gearRect.Contains(Logical(e.Location)) || weekRect.Contains(Logical(e.Location)) ? Cursors.Hand : Cursors.Default; return; }
+        var (dx, dy) = (e.X - dragFrom.X, e.Y - dragFrom.Y);
+        if (!dragged && Math.Abs(dx) + Math.Abs(dy) < 4) return;
+        dragged = true;
+        centerX += dx;
+        top += dy;
+        Render();
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (e.Button != MouseButtons.Left || dragged) return;
+        var p = Logical(e.Location);
+        if (gearRect.Contains(p)) openSettings();
+        else if (weekRect.Contains(p)) openWeek();
+    }
+
+    // Client pixel → logical point inside the pill
+    PointF Logical(Point p) { var sc = DeviceDpi / 96f; return new(p.X / sc - M, p.Y / sc - M); }
+
+    // ---- drawing ----
+
+    Color StateColor() =>
+        st == null || st.Error != null ? Red
+        : st.Warn != null ? Amber
+        : st.S.Left == TimeSpan.Zero ? Gold
+        : st.S.Running ? Green : Orange;
+
+    static double Ratio(TimeSpan part, TimeSpan whole) => whole <= TimeSpan.Zero ? 1 : Math.Clamp(part / whole, 0, 1);
+
+    void Render()
+    {
+        if (st == null || !IsHandleCreated || !Visible) return;
+        var sc = DeviceDpi / 96f;
+        var bw = (int)Math.Ceiling((size.Width + 2 * M) * sc);
+        var bh = (int)Math.Ceiling((size.Height + 2 * M) * sc);
+        using var bmp = new Bitmap(bw, bh, PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.ScaleTransform(sc, sc);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            Draw(g);
+        }
+        screenRect = new Rectangle((int)(centerX - bw / 2f), (int)top, bw, bh);
+        Push(bmp, screenRect.Location);
+    }
+
+    void Draw(Graphics g)
+    {
+        var r = new RectangleF(M, M, size.Width, size.Height);
+        var rad = Math.Min(size.Height / 2, 30);
+        for (var i = M; i >= 2; i -= 2) // soft shadow
+        {
+            using var sp = Round(RectangleF.Inflate(r, i * .7f, i * .7f) with { Y = r.Y - i * .7f + 3 }, rad + i * .7f);
+            using var sb = new SolidBrush(Color.FromArgb(7, 0, 0, 0));
+            g.FillPath(sb, sp);
+        }
+        using var pill = Round(r, rad);
+        using (var fill = new SolidBrush(Ink)) g.FillPath(fill, pill);
+        Rim(g, pill, r);
+        var state = g.Save();
+        g.SetClip(pill);
+        g.TranslateTransform(M, M);
+        Content(g);
+        g.Restore(state);
+    }
+
+    void Rim(Graphics g, GraphicsPath pill, RectangleF r)
+    {
+        var now = DateTime.Now;
+        using (var edge = new Pen(Color.FromArgb(38, 255, 255, 255), 1)) g.DrawPath(edge, pill);
+        var c = StateColor();
+        if (Party)
+        {
+            var rot = (float)(now.TimeOfDay.TotalSeconds * 225 % 360);
+            for (var i = 0; i < Rainbow.Length; i++) Arc(g, pill, r, rot + i * 60, 60, Rainbow[i], 255, 2.5f);
+        }
+        else if (st!.Warn != null || st.Error != null)
+        {
+            var a = (int)(90 + 140 * (.5 + .5 * Math.Sin(now.TimeOfDay.TotalSeconds * 4.5)));
+            using var p = new Pen(Color.FromArgb(a, c), 2.5f);
+            g.DrawPath(p, pill);
+        }
+        else if (!st.S.Running || st.S.Left == TimeSpan.Zero) // stopped (orange) or done (gold): a calm, still rim
+        {
+            using var p = new Pen(Color.FromArgb(150, c), 2);
+            g.DrawPath(p, pill);
+        }
+        var lt = (now - lapStart) / LapTime;
+        if (lt is >= 0 and < 1)
+        {
+            var fade = lt < .12 ? lt / .12 : lt > .88 ? (1 - lt) / .12 : 1;
+            var head = (float)(-90 + 360 * lt);
+            Arc(g, pill, r, head - 50, 50, c, (int)(200 * fade), 2.5f);
+            Arc(g, pill, r, head - 12, 12, Color.White, (int)(255 * fade), 2.5f);
+        }
+    }
+
+    // Stroke the part of the rim that falls inside a pie slice from the pill's centre.
+    static void Arc(Graphics g, GraphicsPath pill, RectangleF r, float start, float sweep, Color c, int alpha, float width)
+    {
+        if (alpha <= 0) return;
+        using var pie = new GraphicsPath();
+        var cx = r.X + r.Width / 2;
+        var cy = r.Y + r.Height / 2;
+        pie.AddPie(cx - 1000, cy - 1000, 2000, 2000, start, sweep);
+        var state = g.Save();
+        g.SetClip(pie);
+        using var p = new Pen(Color.FromArgb(Math.Clamp(alpha, 0, 255), c), width);
+        g.DrawPath(p, pill);
+        g.Restore(state);
+    }
+
+    void Content(Graphics g)
+    {
+        var s = st!.S;
+        var w = size.Width;
+        var c = StateColor();
+
+        // Header row: dot, time, short status, progress ring
+        using (var dot = new SolidBrush(c)) g.FillEllipse(dot, 14, PillH / 2 - 4, 8, 8);
+        var x = DrawText(g, Calc.Hm(s.Worked), Time, Text1, 30, PillH / 2) + 8;
+        var sub = st.Error != null ? "can't read the tracker"
+            : st.Warn != null ? "idle"
+            : s.Left == TimeSpan.Zero ? $"done · +{Calc.Hm(s.Worked - st.Daily)}"
+            : !s.Running ? "stopped" : $"{Calc.Hm(s.Left)} left";
+        DrawText(g, sub, Sub, st.Warn != null ? Amber : Text2, x, PillH / 2);
+        var ring = new RectangleF(w - 10 - 24, PillH / 2 - 12, 24, 24);
+        using (var tp = new Pen(Track, 4)) g.DrawEllipse(tp, ring);
+        var ratio = (float)Ratio(s.Worked, st.Daily);
+        if (ratio > 0)
+        {
+            using var rp = new Pen(c, 4) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            g.DrawArc(rp, ring, -90, Math.Max(ratio * 360, 1));
+        }
+
+        if (hover)
+        {
+            var y = PillH + 4;
+            foreach (var (label, rr, value, col) in Rows())
+            {
+                DrawText(g, label, Small, Text2, 16, y + RowH / 2);
+                var vw = g.MeasureString(value, Small).Width;
+                DrawText(g, value, Small, Text1, w - 16 - vw, y + RowH / 2);
+                var bar = new RectangleF(96, y + RowH / 2 - 3, w - 96 - 28 - 96, 6);
+                Bar(g, bar, rr, col);
+                y += RowH;
+            }
+            var foot = s.Left == TimeSpan.Zero ? $"Done · idle {Calc.Hm(s.Idle)}" : $"Finish {s.FinishAt:h:mm tt} · idle {Calc.Hm(s.Idle)}";
+            if (st.Manual > TimeSpan.Zero) foot += $" · +{(int)st.Manual.TotalMinutes}m manual";
+            DrawText(g, foot, Small, Text2, 16, y + 16);
+            weekRect = new RectangleF(w - 66, y + 4, 24, 24);
+            gearRect = new RectangleF(w - 38, y + 4, 24, 24);
+            DrawIcon(g, "", weekRect); // calendar
+            DrawIcon(g, "", gearRect); // settings
+        }
+        else
+        {
+            gearRect = weekRect = RectangleF.Empty;
+            var text = st.Error ?? st.Warn ?? (Saying ? message : null);
+            if (text != null && size.Height > PillH + 12)
+            {
+                var a = (int)Math.Clamp((size.Height - PillH) / (BigH - PillH) * 255, 0, 255);
+                using var b = new SolidBrush(Color.FromArgb(a, 215, 215, 224));
+                g.DrawString(text, Msg, b, new RectangleF(16, PillH, w - 32, BigH - PillH - 8), new StringFormat { Trimming = StringTrimming.EllipsisCharacter });
+            }
+        }
+    }
+
+    static float DrawText(Graphics g, string text, Font f, Color c, float x, float midY)
+    {
+        var sz = g.MeasureString(text, f, PointF.Empty, StringFormat.GenericTypographic);
+        using var b = new SolidBrush(c);
+        g.DrawString(text, f, b, x, midY - sz.Height / 2, StringFormat.GenericTypographic);
+        return x + sz.Width;
+    }
+
+    static void DrawIcon(Graphics g, string glyph, RectangleF r)
+    {
+        using var b = new SolidBrush(Text2);
+        using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+        g.DrawString(glyph, Icons, b, r, sf);
+    }
+
+    static void Bar(Graphics g, RectangleF r, double ratio, Color c)
+    {
+        using (var tb = new SolidBrush(Track)) using (var tp = Round(r, r.Height / 2)) g.FillPath(tb, tp);
+        if (ratio <= 0) return;
+        using var fb = new SolidBrush(c);
+        using var fp = Round(r with { Width = Math.Max(r.Height, (float)(r.Width * Math.Min(ratio, 1))) }, r.Height / 2);
+        g.FillPath(fb, fp);
+    }
+
+    static GraphicsPath Round(RectangleF r, float rad)
+    {
+        var p = new GraphicsPath();
+        var d = Math.Min(rad * 2, Math.Min(r.Width, r.Height));
+        p.AddArc(r.X, r.Y, d, d, 180, 90);
+        p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        p.CloseFigure();
+        return p;
+    }
+
+    // ---- Win32: per-pixel alpha window ----
+
+    void Push(Bitmap bmp, Point at)
+    {
+        var screen = GetDC(IntPtr.Zero);
+        var mem = CreateCompatibleDC(screen);
+        var hb = bmp.GetHbitmap(Color.FromArgb(0));
+        var old = SelectObject(mem, hb);
+        try
+        {
+            var dst = new PT { X = at.X, Y = at.Y };
+            var sz = new SZ { W = bmp.Width, H = bmp.Height };
+            var src = new PT();
+            var blend = new BLEND { Op = 0, Flags = 0, Alpha = 255, Format = 1 }; // AC_SRC_OVER, AC_SRC_ALPHA
+            UpdateLayeredWindow(Handle, screen, ref dst, ref sz, mem, ref src, 0, ref blend, 2); // ULW_ALPHA
+        }
+        finally
+        {
+            SelectObject(mem, old);
+            DeleteObject(hb);
+            DeleteDC(mem);
+            ReleaseDC(IntPtr.Zero, screen);
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)] struct PT { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)] struct SZ { public int W, H; }
+    [StructLayout(LayoutKind.Sequential, Pack = 1)] struct BLEND { public byte Op, Flags, Alpha, Format; }
+
+    [DllImport("user32.dll")] static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref PT pptDst, ref SZ psize, IntPtr hdcSrc, ref PT pptSrc, int crKey, ref BLEND pblend, int dwFlags);
+    [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr hDC);
+    [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr hdc);
+    [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr hDC, IntPtr hObject);
+    [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr hObject);
+
+    public static void SelfTest(Action<bool, string> check)
+    {
+        DateTime T(int h, int m) => new(2026, 11, 30, h, m, 0);
+        Status S(int worked, bool running = true)
+        {
+            var w = TimeSpan.FromMinutes(worked);
+            var left = TimeSpan.FromMinutes(Math.Max(0, 510 - worked));
+            return new Status(w, left, T(19, 58), TimeSpan.Zero, running);
+        }
+        var daily = TimeSpan.FromMinutes(510);
+        check(Moments(S(170), S(181), 30, daily) is (true, "Hour 3 done · finish 7:58 PM", false), "island hour + lap");
+        check(Moments(S(200), S(212), 30, daily) is (true, null, false), "island lap only");
+        check(Moments(S(200), S(212), 0, daily) is (false, null, false), "island lap off");
+        check(Moments(S(200, running: false), S(212, running: false), 30, daily) is (false, null, false), "island no lap while stopped");
+        check(Moments(S(200), S(200, running: false), 30, daily).Lap && Moments(S(200, running: false), S(200), 30, daily).Lap, "island lap on tracker off / on");
+        check(Moments(S(201), S(206), 5, daily) is (true, null, false), "island 5 min lap");
+        check(Moments(S(490), S(496), 30, daily).Say == "15 minutes left · finish 7:58 PM", "island 15 left");
+        check(Moments(S(505), S(512), 30, daily) is (true, "8:30 done · you're free to go", true), "island done laps");
+        check(Moments(S(512), S(520), 30, daily) is (_, null, false), "island done once");
+        check(Moments(S(400), S(5), 30, daily) is (false, null, false), "island new day quiet");
+    }
+}

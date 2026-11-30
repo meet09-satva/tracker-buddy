@@ -14,10 +14,10 @@ class Widget : Form
 
     public static readonly Icon AppIcon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? SystemIcons.Application;
 
-    static readonly Color Bg = Color.FromArgb(28, 28, 32), Border = Color.FromArgb(64, 64, 72), Fg = Color.FromArgb(242, 242, 246),
-        Sub = Color.FromArgb(158, 158, 170), Faint = Color.FromArgb(105, 105, 115), Track = Color.FromArgb(54, 54, 62),
-        Green = Color.FromArgb(108, 203, 95), Orange = Color.FromArgb(255, 170, 68), Red = Color.FromArgb(255, 99, 99),
-        Blue = Color.FromArgb(96, 205, 255), Accent = Color.FromArgb(0, 183, 195), Purple = Color.FromArgb(167, 139, 250);
+    static Color Bg => Theme.P.Bg; static Color Border => Theme.P.Border; static Color Fg => Theme.P.Fg;
+    static Color Sub => Theme.P.Sub; static Color Faint => Theme.P.Faint; static Color Track => Theme.P.Track;
+    static Color Green => Theme.P.Green; static Color Orange => Theme.P.Orange; static Color Red => Theme.P.Red;
+    static Color Blue => Theme.P.Blue; static Color Accent => Theme.P.Accent; static Color Purple => Theme.P.Purple;
 
     static readonly string IconFamily = Has("Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
 
@@ -57,9 +57,21 @@ class Widget : Form
     Point dragFrom;
     Rectangle gearRect, weekRect;
     WeekForm? week;
+    readonly Island island;
+    bool IslandLook => settings.Look != "Classic";
+    // Confetti when the daily target is reached. seenUnder = this run saw the day still short, so a launch
+    // after the target was already met doesn't celebrate.
+    record struct Bit(float X, float Y, float Vx, float Vy, float Spin, Color C);
+    readonly List<Bit> bits = new();
+    readonly System.Windows.Forms.Timer confettiTimer = new() { Interval = 30 };
+    DateTime confettiUntil;
+    bool seenUnder;
 
     public Widget()
     {
+        Theme.Apply(settings.Theme);
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged += (_, _) => { if (IsHandleCreated) BeginInvoke(ApplyTheme); }; // Windows theme switched
+        confettiTimer.Tick += (_, _) => StepConfetti();
         FormBorderStyle = FormBorderStyle.None;
         TopMost = true;
         ShowInTaskbar = false;
@@ -77,16 +89,41 @@ class Widget : Form
         menu.Items.Add("Week view", null, (_, _) => OpenWeek());
         menu.Items.Add("Settings…", null, (_, _) => OpenSettings());
         menu.Items.Add(toggleItem);
-        var halfItem = new ToolStripMenuItem("Half day today") { CheckOnClick = true };
-        halfItem.Click += (_, _) => { settings.SetHalfDay(DateTime.Today, halfItem.Checked); settings.Save(); Refresh_(); };
-        menu.Opening += (_, _) => halfItem.Checked = settings.HalfDay(DateTime.Today);
+        var halfItem = new ToolStripMenuItem("Half day today");
+        halfItem.Click += (_, _) => { if (settings.SetHalfDay(DateTime.Today, !settings.HalfDay(DateTime.Today))) { settings.Save(); Refresh_(); } };
+        var flexiItem = new ToolStripMenuItem("Flexi leave today");
+        menu.ShowItemToolTips = true;
+        menu.Opening += (_, _) =>
+        {
+            var today = DateTime.Today;
+            var flexi = settings.FlexiOn(today);
+            var half = settings.HalfDay(today);
+            halfItem.Checked = half;
+            halfItem.Enabled = flexi == 0;
+            halfItem.ToolTipText = flexi > 0 ? "Today has flexi leave; a day can't be both" : null;
+            var left = Settings.FlexiMax - settings.FlexiInMonth(today);
+            flexiItem.Text = $"Flexi leave today ({Calc.Hm(TimeSpan.FromMinutes(left))} left this month)";
+            flexiItem.Enabled = !half && (flexi > 0 || left > 0);
+            flexiItem.ToolTipText = half ? "Today is a half day; a day can't be both" : null;
+            flexiItem.DropDownItems.Clear();
+            var avail = settings.FlexiAvailable(today);
+            for (var m = 15; m <= Settings.FlexiMax; m += 15)
+            {
+                var minutes = m;
+                flexiItem.DropDownItems.Add(new ToolStripMenuItem(Calc.Hm(TimeSpan.FromMinutes(m)), null, (_, _) => SetFlexi(minutes))
+                    { Checked = flexi == m, Enabled = m <= avail });
+            }
+            if (flexi > 0) flexiItem.DropDownItems.Add("Remove", null, (_, _) => SetFlexi(0));
+        };
         menu.Items.Add(halfItem);
+        menu.Items.Add(flexiItem);
         menu.Items.Add("Refresh", null, (_, _) => { manualAt = default; Refresh_(); }); // force manual re-fetch on demand
         menu.Items.Add("Check for updates", null, async (_, _) => await Updater.CheckAsync(tray, manual: true));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit", null, (_, _) => { tray.Visible = false; Application.Exit(); });
         ContextMenuStrip = menu;
         tray.ContextMenuStrip = menu;
+        island = new Island(settings, menu, OpenSettings, OpenWeek);
         tray.DoubleClick += (_, _) => ToggleVisible();
 
         timer.Tick += (_, _) => Refresh_();
@@ -97,6 +134,21 @@ class Widget : Form
         updateTimer.Start();
         Refresh_();
         _ = Updater.CheckAsync(tray, manual: false);
+    }
+
+    void SetFlexi(int minutes)
+    {
+        if (!settings.SetFlexi(DateTime.Today, minutes)) return;
+        settings.Save();
+        Refresh_();
+    }
+
+    void ApplyTheme()
+    {
+        Theme.Apply(settings.Theme);
+        BackColor = Bg;
+        if (IsHandleCreated) { var border = ColorTranslator.ToWin32(Border); DwmSetWindowAttribute(Handle, 34, ref border, sizeof(int)); }
+        Invalidate();
     }
 
     // Don't steal focus, and stay out of Alt+Tab.
@@ -123,8 +175,40 @@ class Widget : Form
         base.WndProc(ref m);
     }
 
+    // Island look: this form stays hidden (it still owns the tray, hotkey and timers) and the island shows instead.
+    protected override void SetVisibleCore(bool value)
+    {
+        if (value && IslandLook)
+        {
+            if (!IsHandleCreated) CreateHandle();
+            island.Show();
+            value = false;
+        }
+        base.SetVisibleCore(value);
+    }
+
+    void ApplyLook()
+    {
+        if (IslandLook) { Visible = false; island.Show(); island.TopMost = true; }
+        else { island.Hide(); Visible = true; }
+    }
+
+    void PushIsland()
+    {
+        if (last == null) return;
+        var today = DateTime.Today;
+        island.Update(new IslandState(last, settings.Daily(today), weekWorked, WeekRequired(), monthWorked, settings.MonthlyFor(today),
+            settings.ShowWeeklyBar, settings.ShowMonthlyBar, settings.FlexiInMonth(today), manualToday, warn, error));
+    }
+
     void ToggleVisible()
     {
+        if (IslandLook)
+        {
+            island.Visible = !island.Visible;
+            if (island.Visible) island.TopMost = true;
+            return;
+        }
         Visible = !Visible;
         if (Visible) TopMost = true;
     }
@@ -191,7 +275,7 @@ class Widget : Form
                 + manual.Where(kv => kv.Key >= first).Aggregate(TimeSpan.Zero, (acc, kv) => acc + kv.Value);
             error = null;
             tray.Text = $"Today {Calc.Hm(last.Worked)}/{Calc.Hm(settings.Daily(DateTime.Today))} · Week {Calc.Hm(weekWorked)}/{Calc.Hm(WeekRequired())} · Idle {Calc.Hm(last.Idle)}"
-                + (settings.ShowMonthlyBar ? $" · Month {Calc.Hm(monthWorked)}/{Calc.Hm(TimeSpan.FromMinutes(settings.MonthlyMinutes))}" : "");
+                + (settings.ShowMonthlyBar ? $" · Month {Calc.Hm(monthWorked)}/{Calc.Hm(settings.MonthlyFor(now))}" : "");
             Alerts(last, now);
         }
         catch (Exception ex)
@@ -199,6 +283,7 @@ class Widget : Form
             error = ex.Message;
         }
         Invalidate();
+        PushIsland();
     }
 
     TimeSpan WeekRequired() => settings.WeeklyFor(Calc.Monday(DateTime.Now));
@@ -299,25 +384,27 @@ class Widget : Form
             }
         }
         else if (idle < warnAt) idleWarned = false;
-        if (w != warn) { warn = w; Invalidate(); }
+        if (w != warn) { warn = w; Invalidate(); PushIsland(); }
 
         // Safety net: collapse if the mouse left while a menu was open.
-        if (expanded && !menu.Visible && !Bounds.Contains(Cursor.Position)) SetExpanded(false);
+        if (expanded && !menu.Visible && !Bounds.Contains(Cursor.Position) && bits.Count == 0) SetExpanded(false);
     }
 
     void Alerts(Status s, DateTime now)
     {
-        if (alertDay != now.Date) { alertDay = now.Date; warned = doneAlerted = false; }
+        if (alertDay != now.Date) { alertDay = now.Date; warned = doneAlerted = seenUnder = false; }
         if (s.Worked == TimeSpan.Zero) return;
         if (!warned && s.Left > TimeSpan.Zero && s.Left <= TimeSpan.FromMinutes(15))
         {
             warned = true;
-            tray.ShowBalloonTip(10_000, "15 minutes left", $"Your {Calc.Hm(settings.Daily(DateTime.Today))} completes at {s.FinishAt:h:mm tt}", ToolTipIcon.Info);
+            if (!IslandLook) tray.ShowBalloonTip(10_000, "15 minutes left", $"Your {Calc.Hm(settings.Daily(DateTime.Today))} completes at {s.FinishAt:h:mm tt}", ToolTipIcon.Info);
         }
+        if (s.Left > TimeSpan.Zero) seenUnder = true;
         if (!doneAlerted && s.Left == TimeSpan.Zero)
         {
             doneAlerted = warned = true;
-            tray.ShowBalloonTip(10_000, $"{Calc.Hm(settings.Daily(DateTime.Today))} hours complete ✔", $"Worked {Calc.Hm(s.Worked)} · Idle {Calc.Hm(s.Idle)}", ToolTipIcon.Info);
+            if (settings.Celebrate && seenUnder && !IslandLook) StartConfetti(); // the island has its own moment
+            if (!IslandLook) tray.ShowBalloonTip(10_000, $"{Calc.Hm(settings.Daily(DateTime.Today))} hours complete ✔", $"Worked {Calc.Hm(s.Worked)} · Idle {Calc.Hm(s.Idle)}", ToolTipIcon.Info);
         }
     }
 
@@ -384,6 +471,8 @@ class Widget : Form
         if (f.ShowDialog(this) == DialogResult.OK)
         {
             settings.Save();
+            ApplyTheme();
+            ApplyLook();
             manualAt = default; // the monthly bar may now need older manual logs
             RegisterHotkey();
             if (expanded) Resize_();
@@ -417,6 +506,46 @@ class Widget : Form
         var color = warn != null ? Red : last.Left == TimeSpan.Zero ? Blue : last.Running ? Green : Orange;
         if (expanded) PaintCard(g, last, color);
         else PaintPill(g, last, color);
+        foreach (var b in bits)
+        {
+            using var br = new SolidBrush(b.C);
+            var st = g.Save();
+            g.TranslateTransform(b.X, b.Y);
+            g.RotateTransform(b.Spin);
+            g.FillRectangle(br, -3, -1.5f, 6, 3);
+            g.Restore(st);
+        }
+    }
+
+    // ---- confetti ----
+
+    void StartConfetti()
+    {
+        Visible = true;
+        SetExpanded(true); // the card gives the burst room; it collapses again once the mouse isn't on it
+        var rnd = new Random();
+        Color[] colors = [Green, Blue, Accent, Purple, Orange, Color.Gold];
+        bits.Clear();
+        for (var i = 0; i < 90; i++)
+            bits.Add(new Bit(W / 2f + rnd.Next(-40, 40), Height - 10, rnd.Next(-90, 90) / 10f, -rnd.Next(60, 140) / 10f, rnd.Next(360), colors[rnd.Next(colors.Length)]));
+        confettiUntil = DateTime.Now.AddSeconds(3);
+        confettiTimer.Start();
+    }
+
+    void StepConfetti()
+    {
+        for (var i = 0; i < bits.Count; i++)
+        {
+            var b = bits[i];
+            bits[i] = b with { X = b.X + b.Vx, Y = b.Y + b.Vy, Vx = b.Vx * 0.98f, Vy = b.Vy + 0.45f, Spin = b.Spin + b.Vx * 4 };
+        }
+        if (DateTime.Now > confettiUntil || bits.TrueForAll(b => b.Y > Height + 10))
+        {
+            bits.Clear();
+            confettiTimer.Stop();
+            if (!Bounds.Contains(Cursor.Position)) SetExpanded(false);
+        }
+        Invalidate();
     }
 
     void PaintPill(Graphics g, Status s, Color c)
@@ -441,6 +570,7 @@ class Widget : Form
         Dot(g, P + 5, 22, 5, c);
         var status = warn ?? (s.Left == TimeSpan.Zero ? "Daily target done" : s.Running ? "Running" : "Stopped — start the tracker");
         if (warn == null && settings.HalfDay(DateTime.Today)) status += " · half day";
+        if (warn == null && settings.FlexiOn(DateTime.Today) is > 0 and var fx) status += $" · flexi {Calc.Hm(TimeSpan.FromMinutes(fx))}";
         Draw(g, status, Bold, warn != null ? Red : s.Running || s.Left == TimeSpan.Zero ? Fg : Orange, P + 16, 10, 24);
         gearRect = new Rectangle(W - P - 24, 10, 24, 24);
         weekRect = new Rectangle(W - P - 54, 10, 24, 24);
@@ -467,7 +597,7 @@ class Widget : Form
         if (settings.ShowWeeklyBar) GoalRow("This week", weekWorked, WeekRequired(), Accent);
         if (settings.ShowMonthlyBar)
         {
-            var monthly = TimeSpan.FromMinutes(settings.MonthlyMinutes);
+            var monthly = settings.MonthlyFor(DateTime.Today);
             var need = monthWorked < monthly ? Calc.NeedPerDay(monthly, monthWorked - s.Worked, DateTime.Today) : null;
             GoalRow($"{DateTime.Today:MMMM}", monthWorked, monthly, Purple, need is TimeSpan n ? $"R {Calc.Hm(n)}/day" : null); // required rate; hours left is in the month view
         }
@@ -476,7 +606,9 @@ class Widget : Form
         // Footer
         var footer = $"Idle today {Calc.Hm(s.Idle)}" + (manualToday > TimeSpan.Zero ? $"  ·  +{(int)manualToday.TotalMinutes}m manual" : "");
         Draw(g, footer, Small, Sub, P, footerY, 22);
-        DrawRight(g, $"{Settings.Describe((Keys)settings.Hotkey)} to hide", Small, Faint, W - P, footerY, 22);
+        var flexiMonth = settings.FlexiInMonth(DateTime.Today); // flexi used replaces the hotkey hint (also in the tray menu)
+        DrawRight(g, flexiMonth > 0 ? $"Flexi {Calc.Hm(TimeSpan.FromMinutes(flexiMonth))}/{Calc.Hm(TimeSpan.FromMinutes(Settings.FlexiMax))}" : $"{Settings.Describe((Keys)settings.Hotkey)} to hide",
+            Small, flexiMonth > 0 ? Sub : Faint, W - P, footerY, 22);
     }
 
     static int Draw(Graphics g, string text, Font f, Color c, int x, int y, int rowH)

@@ -2,9 +2,8 @@ namespace TrackerBuddy;
 
 class WeekForm : Form
 {
-    static readonly Color Bg = Color.FromArgb(32, 32, 36), Header = Color.FromArgb(45, 45, 52), Fg = Color.FromArgb(240, 240, 245),
-        Sub = Color.FromArgb(160, 160, 172), Good = Color.FromArgb(108, 203, 95), Bad = Color.FromArgb(255, 120, 120),
-        Accent = Color.FromArgb(0, 120, 212);
+    static Color Bg => Theme.P.Window; static Color Header => Theme.P.Header; static Color Fg => Theme.P.Fg;
+    static Color Sub => Theme.P.Sub; static Color Good => Theme.P.Green; static Color Bad => Theme.P.Red; static Color Accent => Theme.P.Button;
 
     readonly ListView lv;
     readonly Dictionary<DateTime, Day> days;
@@ -51,9 +50,12 @@ class WeekForm : Form
         ShowWeek();
     }
 
+    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.TitleBar(this); }
+
     Button Tab(string text, Action show)
     {
         var b = new Button { Text = text, AutoSize = true, FlatStyle = FlatStyle.Flat, ForeColor = Fg, Margin = new Padding(0, 0, 6, 0) };
+        b.BackColorChanged += (_, _) => b.ForeColor = b.BackColor == Accent ? Color.White : Fg; // white on the active tab
         b.FlatAppearance.BorderSize = 0;
         b.Click += (_, _) => show();
         return b;
@@ -93,7 +95,8 @@ class WeekForm : Form
         for (var i = 0; i < 7; i++)
         {
             var d = monday.AddDays(i);
-            var label = d.ToString("ddd, MMM d") + (d == today ? " (today)" : "") + (settings.HalfDay(d) ? " ½" : "");
+            var label = d.ToString("ddd, MMM d") + (d == today ? " (today)" : "") + (settings.HalfDay(d) ? " ½" : "")
+                + (settings.FlexiOn(d) > 0 ? $" · flexi {Calc.Hm(TimeSpan.FromMinutes(settings.FlexiOn(d)))}" : "");
             var man = manual.TryGetValue(d, out var mm) ? mm : TimeSpan.Zero;
             var has = days.TryGetValue(d, out var day);
             if (!has && man == TimeSpan.Zero)
@@ -146,7 +149,7 @@ class WeekForm : Form
             item.SubItems[4].ForeColor = diff < TimeSpan.Zero ? Bad : Good;
             lv.Items.Add(item);
         }
-        var monthly = TimeSpan.FromMinutes(settings.MonthlyMinutes);
+        var monthly = settings.MonthlyFor(first);
         var total = Total("Month", daysWorked > 0 ? $"{daysWorked}" : "", worked, monthly);
         // Cricket-style: current rate vs required rate. Both leave today out, so today's unfinished hours don't drag C down.
         var today = Worked(DateTime.Today);

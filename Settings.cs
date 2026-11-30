@@ -17,20 +17,51 @@ class Settings
     public bool ShowWeeklyBar { get; set; } = true; // card row; week view (calendar icon) always available regardless
     public int MonthlyMinutes { get; set; } = 160 * 60;
     public bool ShowMonthlyBar { get; set; } = false; // dedicated projects have a monthly goal; service projects don't
+    public Dictionary<string, int> Flexi { get; set; } = new(); // "yyyy-MM-dd" → flexi leave minutes taken that day
+    public bool Celebrate { get; set; } = true; // confetti when the daily target is reached
+    public string Theme { get; set; } = "System"; // System / Light / Dark
+    public string Look { get; set; } = "Island"; // Island (top-centre pill) / Classic (corner pill + card)
+
+    public const int FlexiMax = 120; // company rule: 2:00 of flexi leave per month
 
     static readonly string JsonPath = Path.Combine(History.Dir, "settings.json");
 
     public TimeSpan Daily() => TimeSpan.FromMinutes(DailyMinutes);
 
-    public TimeSpan Daily(DateTime day) => TimeSpan.FromMinutes(DayOverrides.TryGetValue(Key(day), out var m) ? m : DailyMinutes);
+    // Day target: half-day override or the default, minus any flexi leave taken that day.
+    public TimeSpan Daily(DateTime day) =>
+        TimeSpan.FromMinutes((DayOverrides.TryGetValue(Key(day), out var m) ? m : DailyMinutes) - FlexiOn(day));
 
     public bool HalfDay(DateTime day) => DayOverrides.ContainsKey(Key(day));
 
-    public void SetHalfDay(DateTime day, bool on)
+    // A day is a half day or a flexi day, never both. Returns false when refused.
+    public bool SetHalfDay(DateTime day, bool on)
     {
+        if (on && FlexiOn(day) > 0) return false;
         if (on) DayOverrides[Key(day)] = HalfDayMinutes;
         else DayOverrides.Remove(Key(day));
+        return true;
     }
+
+    public int FlexiOn(DateTime day) => Flexi.TryGetValue(Key(day), out var m) ? m : 0;
+
+    public int FlexiInMonth(DateTime day) =>
+        Flexi.Where(kv => kv.Key.StartsWith(day.ToString("yyyy-MM-", CultureInfo.InvariantCulture))).Sum(kv => kv.Value);
+
+    // Minutes this day may still take: the month's unused allowance plus what the day already has.
+    public int FlexiAvailable(DateTime day) => HalfDay(day) ? 0 : FlexiMax - FlexiInMonth(day) + FlexiOn(day);
+
+    // 0 clears. Refused on a half day or past the month's allowance.
+    public bool SetFlexi(DateTime day, int minutes)
+    {
+        if (minutes < 0 || minutes > FlexiAvailable(day) && minutes > 0) return false;
+        if (minutes == 0) Flexi.Remove(Key(day));
+        else Flexi[Key(day)] = minutes;
+        return true;
+    }
+
+    // Monthly goal shrinks by the month's flexi leave.
+    public TimeSpan MonthlyFor(DateTime day) => TimeSpan.FromMinutes(MonthlyMinutes - FlexiInMonth(day));
 
     // An explicit week override wins; otherwise the default week shrinks by each half day's cut.
     public TimeSpan WeeklyFor(DateTime monday)
