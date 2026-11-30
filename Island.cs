@@ -21,9 +21,9 @@ class Island : Form
     static readonly TimeSpan GlowTime = TimeSpan.FromSeconds(2.6), LapTime = TimeSpan.FromSeconds(2.4), SayTime = TimeSpan.FromSeconds(4), Fifteen = TimeSpan.FromMinutes(15);
 
     static readonly Color Ink = Color.FromArgb(10, 10, 12), Text1 = Color.White, Text2 = Color.FromArgb(178, 178, 192),
-        Track = Color.FromArgb(42, 42, 48), Green = Color.FromArgb(52, 255, 150), Amber = Color.FromArgb(255, 179, 71),
+        Track = Color.FromArgb(42, 42, 48), Green = Color.FromArgb(57, 255, 20), Amber = Color.FromArgb(255, 179, 71),
         Gold = Color.FromArgb(255, 210, 62), Orange = Color.FromArgb(255, 140, 66), Red = Color.FromArgb(255, 99, 99),
-        Cyan = Color.FromArgb(46, 236, 255), Purple = Color.FromArgb(184, 140, 255);
+        Cyan = Color.FromArgb(0, 229, 255), Purple = Color.FromArgb(191, 64, 255);
     static readonly Color[] Rainbow = [Color.FromArgb(255, 79, 154), Gold, Green, Cyan, Color.FromArgb(143, 123, 255), Color.FromArgb(255, 120, 80)];
 
     static readonly string Family = FontFamily.Families.Any(f => f.Name == "Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
@@ -194,7 +194,6 @@ class Island : Form
         rows.Add(("Today", Ratio(st.S.Worked, st.Daily), $"{Calc.Hm(st.S.Worked)} / {Calc.Hm(st.Daily)}", StateColor()));
         if (st.ShowWeek) rows.Add(("Week", Ratio(st.WeekWorked, st.WeekRequired), $"{Calc.Hm(st.WeekWorked)} / {Calc.Hm(st.WeekRequired)}", Cyan));
         if (st.ShowMonth) rows.Add(($"{DateTime.Today:MMMM}", Ratio(st.MonthWorked, st.MonthRequired), $"{Calc.Hm(st.MonthWorked)} / {Calc.Hm(st.MonthRequired)}", Purple));
-        rows.Add(("Flexi", double.NaN, $"{Calc.Hm(TimeSpan.FromMinutes(st.FlexiMonth))} / {Calc.Hm(TimeSpan.FromMinutes(Settings.FlexiMax))}", Amber));
         return rows;
     }
 
@@ -500,10 +499,16 @@ class Island : Form
         using (var tb = new SolidBrush(Track)) using (var tp = Round(r, r.Height / 2)) g.FillPath(tb, tp);
         if (ratio <= 0) return;
         var fill = r with { Width = Math.Max(r.Height, (float)(r.Width * Math.Min(ratio, 1))) };
-        using (var gb = new SolidBrush(Color.FromArgb(50, c))) using (var gp = Round(RectangleF.Inflate(fill, 2, 2), r.Height / 2 + 2)) g.FillPath(gb, gp); // neon halo
-        using var fb = new SolidBrush(c);
-        using var fp = Round(fill, r.Height / 2);
-        g.FillPath(fb, fp);
+        // Radium tube: two halo layers, the bar, then a bright core line along its top
+        for (var (i, a) = (4f, 34); i > 0; i -= 2, a += 40)
+        {
+            using var gb = new SolidBrush(Color.FromArgb(a, c));
+            using var gp = Round(RectangleF.Inflate(fill, i, i), r.Height / 2 + i);
+            g.FillPath(gb, gp);
+        }
+        using (var fb = new SolidBrush(c)) using (var fp = Round(fill, r.Height / 2)) g.FillPath(fb, fp);
+        using var core = new Pen(Color.FromArgb(150, 255, 255, 255), 1.2f);
+        g.DrawLine(core, fill.X + r.Height / 2, fill.Y + 1.6f, fill.Right - r.Height / 2, fill.Y + 1.6f);
     }
 
     static GraphicsPath Round(RectangleF r, float rad)
