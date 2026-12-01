@@ -224,7 +224,7 @@ class Island : Form
         return st.Error != null ? "can't read the tracker"
             : st.Warn != null ? "idle"
             : s.Left == TimeSpan.Zero ? $"+{Calc.Hm(s.Worked - st.Daily)}"
-            : !s.Running ? "stopped" : Calc.Hm(s.Left);
+            : !s.Running ? "stopped" : $"→ {s.FinishAt:h:mm tt}"; // when the target completes
     }
 
     void Kick()
@@ -464,7 +464,7 @@ class Island : Form
                 Bar(g, new RectangleF(barX, mid - 3, w - Edge - valueW - 12 - barX, 6), rr, col);
                 y += RowH;
             }
-            var foot = s.Left == TimeSpan.Zero ? $"Idle {Calc.Hm(s.Idle)}" : $"Finish {s.FinishAt:h:mm tt} · idle {Calc.Hm(s.Idle)}";
+            var foot = s.Left == TimeSpan.Zero ? $"Idle {Calc.Hm(s.Idle)}" : $"{Calc.Hm(s.Left)} left · idle {Calc.Hm(s.Idle)}";
             if (st.Manual > TimeSpan.Zero) foot += $" · +{(int)st.Manual.TotalMinutes}m manual";
             DrawText(g, foot, Small, Text2, Edge, y + FootH / 2);
             gearRect = new RectangleF(w - Edge - 24, y + FootH / 2 - 12, 24, 24);
