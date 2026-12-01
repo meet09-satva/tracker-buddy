@@ -6,7 +6,7 @@ namespace TrackerBuddy;
 class WeekForm : Form
 {
     static Palette P => Theme.P;
-    static Color Good => Theme.IsDark ? P.Brand : Color.FromArgb(11, 143, 90);
+    static Color Good => Theme.BrandText;
     static Color Bad => P.Red;
 
     readonly Dictionary<DateTime, Day> days;

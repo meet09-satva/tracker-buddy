@@ -149,6 +149,7 @@ class Widget : Form
         BackColor = Bg;
         if (IsHandleCreated) { var border = ColorTranslator.ToWin32(Border); DwmSetWindowAttribute(Handle, 34, ref border, sizeof(int)); }
         Invalidate();
+        PushIsland(); // repaint the island in its new skin
     }
 
     // Don't steal focus, and stay out of Alt+Tab.

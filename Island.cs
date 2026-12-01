@@ -20,12 +20,38 @@ class Island : Form
     const float M = 16, PillW = 300, PillH = 44, BigW = 380, BigH = 92, FullW = 400, RowH = 28, FootH = 30, Inner = 8, Outer = 14, Edge = 18;
     static readonly TimeSpan GlowTime = TimeSpan.FromSeconds(2.6), LapTime = TimeSpan.FromSeconds(2.4), SayTime = TimeSpan.FromSeconds(4), Fifteen = TimeSpan.FromMinutes(15);
 
-    static readonly Color Ink = Color.FromArgb(10, 10, 12), Text1 = Color.White, Text2 = Color.FromArgb(178, 178, 192),
-        Track = Color.FromArgb(42, 42, 48), Green = Color.FromArgb(57, 255, 20), Amber = Color.FromArgb(255, 179, 71),
-        Gold = Color.FromArgb(255, 210, 62), Done_ = Color.FromArgb(56, 140, 255), // neon blue: target reached
-        Orange = Color.FromArgb(255, 140, 66), Red = Color.FromArgb(255, 99, 99),
-        Cyan = Color.FromArgb(0, 229, 255), Purple = Color.FromArgb(191, 64, 255);
-    static readonly Color[] Rainbow = [Color.FromArgb(255, 79, 154), Gold, Green, Cyan, Color.FromArgb(143, 123, 255), Color.FromArgb(255, 120, 80)];
+    static readonly Color Amber = Color.FromArgb(255, 179, 71), Gold = Color.FromArgb(255, 210, 62),
+        Done_ = Color.FromArgb(56, 140, 255), // neon blue: target reached, in every skin
+        Orange = Color.FromArgb(255, 140, 66), Red = Color.FromArgb(255, 99, 99);
+
+    // Colour skin: pill fill, text, bar colours (today / week / month), hairlines, hover sky and party rim.
+    record Look(Color Ink, Color Text1, Color Text2, Color Track, Color Today, Color Week, Color Month, Color Label,
+        Color Edge, Color Hair, Color Msg, Color Sky, Color Star, Color Glitter, Color[] Party);
+
+    static readonly Look Classic = new(Color.FromArgb(10, 10, 12), Color.White, Color.FromArgb(178, 178, 192), Color.FromArgb(42, 42, 48),
+        Color.FromArgb(57, 255, 20), Color.FromArgb(0, 229, 255), Color.FromArgb(191, 64, 255), Color.FromArgb(232, 232, 240),
+        Color.FromArgb(38, 255, 255, 255), Color.FromArgb(22, 255, 255, 255), Color.FromArgb(215, 215, 224),
+        Color.FromArgb(18, 24, 56), Color.White, Color.FromArgb(230, 232, 255),
+        [Color.FromArgb(255, 79, 154), Gold, Color.FromArgb(57, 255, 20), Color.FromArgb(0, 229, 255), Color.FromArgb(143, 123, 255), Color.FromArgb(255, 120, 80)]);
+
+    static readonly Look PinkNight = new(Color.FromArgb(18, 6, 14), Color.White, Color.FromArgb(217, 168, 196), Color.FromArgb(52, 26, 44),
+        Color.FromArgb(255, 45, 149), Color.FromArgb(199, 125, 255), Color.FromArgb(255, 179, 138), Color.FromArgb(255, 232, 244),
+        Color.FromArgb(70, 255, 45, 149), Color.FromArgb(34, 255, 140, 198), Color.FromArgb(240, 210, 228),
+        Color.FromArgb(90, 16, 60), Color.White, Color.FromArgb(255, 198, 228),
+        [Color.FromArgb(255, 45, 149), Color.FromArgb(255, 156, 207), Color.FromArgb(199, 125, 255), Color.White, Color.FromArgb(255, 179, 138), Color.FromArgb(255, 94, 174)]);
+
+    static readonly Look PinkDay = new(Color.FromArgb(255, 246, 250), Color.FromArgb(61, 11, 42), Color.FromArgb(160, 74, 125), Color.FromArgb(246, 214, 230),
+        Color.FromArgb(230, 0, 122), Color.FromArgb(155, 61, 255), Color.FromArgb(255, 122, 69), Color.FromArgb(61, 11, 42),
+        Color.FromArgb(110, 230, 0, 122), Color.FromArgb(46, 120, 20, 80), Color.FromArgb(90, 30, 70),
+        Color.FromArgb(255, 200, 228), Color.FromArgb(255, 95, 174), Color.FromArgb(255, 140, 198),
+        [Color.FromArgb(230, 0, 122), Color.FromArgb(255, 140, 198), Color.FromArgb(155, 61, 255), Color.FromArgb(255, 95, 174), Color.FromArgb(255, 122, 69), Color.FromArgb(200, 60, 160)]);
+
+    static Look K = Classic;
+    static Color Ink => K.Ink; static Color Text1 => K.Text1; static Color Text2 => K.Text2; static Color Track => K.Track;
+    static Color Green => K.Today; static Color Cyan => K.Week; static Color Purple => K.Month;
+
+    // Called from Theme.Apply; open islands repaint on their next frame.
+    public static void Skin(string name) => K = name switch { "PinkNight" => PinkNight, "PinkDay" => PinkDay, _ => Classic };
 
     static readonly string Family = FontFamily.Families.Any(f => f.Name == "Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
     static readonly string IconFamily = FontFamily.Families.Any(f => f.Name == "Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
@@ -44,6 +70,7 @@ class Island : Form
 
     readonly Settings settings;
     readonly Action openSettings, openWeek;
+    readonly ContextMenuStrip menu;
     readonly System.Windows.Forms.Timer anim = new() { Interval = 16 };
     IslandState? st;
     SizeF size = new(PillW, PillH);
@@ -69,7 +96,7 @@ class Island : Form
         ShowInTaskbar = false;
         TopMost = true;
         StartPosition = FormStartPosition.Manual;
-        ContextMenuStrip = menu;
+        this.menu = menu; // shown by hand on right-click, see OnMouseUp
         Text = "Tracker Buddy";
         // ponytail: slot is kept for the primary screen only; store the screen name too if people use two monitors
         var slot = settings.IslandSlot.Split(',');
@@ -94,7 +121,7 @@ class Island : Form
     // Safety net from the 5 s timer: fold the full view if the mouse left while a dialog or menu had it.
     public void CheckHover()
     {
-        if (hover && !(ContextMenuStrip?.Visible ?? false) && !screenRect.Contains(Cursor.Position)) Unhover();
+        if (hover && !(menu.Visible) && !screenRect.Contains(Cursor.Position)) Unhover();
     }
 
     void Snap(Rectangle wa)
@@ -235,7 +262,7 @@ class Island : Form
 
     void Step()
     {
-        if (hover && !(ContextMenuStrip?.Visible ?? false) && !screenRect.Contains(Cursor.Position)) Unhover();
+        if (hover && !(menu.Visible) && !screenRect.Contains(Cursor.Position)) Unhover();
         var t = Target();
         static float Ease(float from, float to) => Math.Abs(to - from) < .5f ? to : from + (to - from) * .22f;
         size = new(Ease(size.Width, t.Width), Ease(size.Height, t.Height));
@@ -284,6 +311,14 @@ class Island : Form
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
+        if (e.Button == MouseButtons.Right)
+        {
+            // A menu from a background window closes the moment it opens unless our process is foreground first
+            // (same trick NotifyIcon uses for the tray menu).
+            SetForegroundWindow(Handle);
+            menu.Show(Cursor.Position);
+            return;
+        }
         if (e.Button != MouseButtons.Left) return;
         dragging = false;
         if (dragged) { Drop(); return; }
@@ -377,12 +412,12 @@ class Island : Form
     void Rim(Graphics g, GraphicsPath pill, RectangleF r)
     {
         var now = DateTime.Now;
-        using (var edge = new Pen(Color.FromArgb(38, 255, 255, 255), 1)) g.DrawPath(edge, pill);
+        using (var edge = new Pen(K.Edge, 1)) g.DrawPath(edge, pill);
         var c = StateColor();
         if (Party)
         {
             var rot = (float)(now.TimeOfDay.TotalSeconds * 225 % 360);
-            for (var i = 0; i < Rainbow.Length; i++) Arc(g, pill, r, rot + i * 60, 60, Rainbow[i], 255, 2.5f);
+            for (var i = 0; i < K.Party.Length; i++) Arc(g, pill, r, rot + i * 60, 60, K.Party[i], 255, 2.5f);
         }
         else if (st!.Warn != null || st.Error != null)
         {
@@ -452,13 +487,13 @@ class Island : Form
         {
             // Details block: even padding all round, a hairline between it and the header row.
             var divider = vy == 0 ? PillH : size.Height - PillH;
-            using (var hl = new Pen(Color.FromArgb(22, 255, 255, 255))) g.DrawLine(hl, Edge, divider, w - Edge, divider);
+            using (var hl = new Pen(K.Hair)) g.DrawLine(hl, Edge, divider, w - Edge, divider);
             const float valueW = 96, barX = 96;
             var y = vy == 0 ? PillH + Inner : Outer;
             foreach (var (label, rr, value, col) in Rows())
             {
                 var mid = y + RowH / 2;
-                DrawText(g, label, Label, Color.FromArgb(232, 232, 240), Edge, mid);
+                DrawText(g, label, Label, K.Label, Edge, mid);
                 var vw = g.MeasureString(value, Small, PointF.Empty, StringFormat.GenericTypographic).Width;
                 DrawText(g, value, Small, Text1, w - Edge - vw, mid);
                 Bar(g, new RectangleF(barX, mid - 3, w - Edge - valueW - 12 - barX, 6), rr, col);
@@ -479,7 +514,7 @@ class Island : Form
             if (text != null && size.Height > PillH + 12)
             {
                 var a = (int)Math.Clamp((size.Height - PillH) / (BigH - PillH) * 255, 0, 255);
-                using var b = new SolidBrush(Color.FromArgb(a, 215, 215, 224));
+                using var b = new SolidBrush(Color.FromArgb(a, K.Msg));
                 g.DrawString(text, Msg, b, new RectangleF(16, vy == 0 ? PillH : size.Height - BigH + 8, w - 32, BigH - PillH - 8), new StringFormat { Trimming = StringTrimming.EllipsisCharacter });
             }
         }
@@ -508,7 +543,7 @@ class Island : Form
         using (var sky = new GraphicsPath())
         {
             sky.AddEllipse(w * .2f, -h * .9f, w * 1.3f, h * 1.9f); // glow from the top-right corner
-            using var pb = new PathGradientBrush(sky) { CenterColor = Color.FromArgb((int)(255 * k), 18, 24, 56), SurroundColors = [Color.FromArgb(0, 18, 24, 56)], CenterPoint = new PointF(w * .8f, 0) };
+            using var pb = new PathGradientBrush(sky) { CenterColor = Color.FromArgb((int)(255 * k), K.Sky), SurroundColors = [Color.FromArgb(0, K.Sky)], CenterPoint = new PointF(w * .8f, 0) };
             g.FillPath(pb, sky);
         }
         var t = Environment.TickCount64 / 1000.0;
@@ -518,7 +553,7 @@ class Island : Form
             var a = (int)(255 * sp.Alpha * tw * k);
             if (a <= 4) continue;
             var (x, y) = (sp.X * w, sp.Y * h);
-            using var b = new SolidBrush(Color.FromArgb(a, sp.Kind == 2 ? Color.FromArgb(230, 232, 255) : Color.White));
+            using var b = new SolidBrush(Color.FromArgb(a, sp.Kind == 2 ? K.Glitter : K.Star));
             if (sp.Kind < 3) { g.FillEllipse(b, x, y, sp.Size, sp.Size); continue; }
             var len = (float)(sp.Size * (.5 + .5 * tw));
             using var pen = new Pen(b, 1);
@@ -605,6 +640,7 @@ class Island : Form
 
     [DllImport("user32.dll")] static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref PT pptDst, ref SZ psize, IntPtr hdcSrc, ref PT pptSrc, int crKey, ref BLEND pblend, int dwFlags);
     [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
     [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr hDC);
     [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr hdc);
@@ -637,5 +673,9 @@ class Island : Form
         check(Done(G(100, 1000, 1000)).Count == 0, "glow nothing done");
         check(Done(G(510, 1000, 9500)) is [var d1, var m1] && d1 == Done_ && m1 == Purple, "glow day + month");
         check(Done(G(100, 2600, 9500, showMonth: false)) is [var w1] && w1 == Cyan, "glow week, month bar off");
+        Skin("PinkNight");
+        check(Done(G(510, 2600, 9500)) is [var d2, var w2, var m2] && d2 == Done_ && w2 == PinkNight.Week && m2 == PinkNight.Month, "pink skin bars, done stays blue");
+        Skin("Classic");
+        check(Green == Color.FromArgb(57, 255, 20), "classic skin back");
     }
 }

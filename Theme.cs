@@ -28,15 +28,43 @@ static class Theme
         Button: Color.FromArgb(0, 103, 192),
         Card: Color.White, Line: Color.FromArgb(227, 229, 234), Brand: Color.FromArgb(15, 184, 116), BrandInk: Color.White);
 
-    public static Palette P { get; private set; } = DarkP;
-    public static bool IsDark => P == DarkP;
-
-    public static void Apply(string mode) => P = mode switch
+    // "Pink": blush pink by day (Windows light), plum + neon pink by night (Windows dark).
+    static readonly Palette PinkNightP = DarkP with
     {
-        "Light" => LightP,
-        "Dark" => DarkP,
-        _ => SystemLight() ? LightP : DarkP,
+        Bg = Color.FromArgb(28, 12, 22), Window = Color.FromArgb(32, 14, 26), Border = Color.FromArgb(80, 40, 64),
+        Fg = Color.FromArgb(255, 240, 248), Sub = Color.FromArgb(217, 168, 196), Faint = Color.FromArgb(150, 100, 130),
+        Track = Color.FromArgb(60, 30, 50), Field = Color.FromArgb(50, 22, 40), Header = Color.FromArgb(50, 22, 40),
+        Accent = Color.FromArgb(255, 45, 149), Purple = Color.FromArgb(199, 125, 255), Button = Color.FromArgb(230, 0, 122),
+        Card = Color.FromArgb(44, 18, 36), Line = Color.FromArgb(66, 30, 54), Brand = Color.FromArgb(255, 45, 149), BrandInk = Color.FromArgb(40, 0, 20),
     };
+
+    static readonly Palette PinkDayP = LightP with
+    {
+        Bg = Color.FromArgb(255, 240, 247), Window = Color.FromArgb(255, 232, 243), Border = Color.FromArgb(240, 190, 215),
+        Fg = Color.FromArgb(61, 11, 42), Sub = Color.FromArgb(122, 42, 92), Faint = Color.FromArgb(170, 110, 145),
+        Track = Color.FromArgb(248, 214, 232), Header = Color.FromArgb(250, 222, 236),
+        Accent = Color.FromArgb(230, 0, 122), Purple = Color.FromArgb(155, 61, 255), Button = Color.FromArgb(230, 0, 122),
+        Line = Color.FromArgb(248, 212, 230), Brand = Color.FromArgb(230, 0, 122),
+    };
+
+    public static Palette P { get; private set; } = DarkP;
+    public static bool IsDark => P == DarkP || P == PinkNightP;
+    public static bool IsPink => P == PinkNightP || P == PinkDayP;
+
+    // Brand colour for text: the light green is too pale on white, so light mode uses a deeper one.
+    public static Color BrandText => IsDark || IsPink ? P.Brand : Color.FromArgb(11, 143, 90);
+
+    public static void Apply(string mode)
+    {
+        P = mode switch
+        {
+            "Light" => LightP,
+            "Dark" => DarkP,
+            "Pink" => SystemLight() ? PinkDayP : PinkNightP,
+            _ => SystemLight() ? LightP : DarkP,
+        };
+        Island.Skin(IsPink ? IsDark ? "PinkNight" : "PinkDay" : "Classic");
+    }
 
     static bool SystemLight()
     {

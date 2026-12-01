@@ -9,7 +9,7 @@ namespace TrackerBuddy;
 class SettingsForm : Form
 {
     static Palette P => Theme.P;
-    static Color FieldBg => Theme.IsDark ? Theme.P.Bg : Color.FromArgb(241, 242, 245);
+    static Color FieldBg => Theme.IsDark || Theme.IsPink ? Theme.P.Bg : Color.FromArgb(241, 242, 245);
     internal static readonly string Text1 = Has("Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
     internal static readonly string Semi = Has("Segoe UI Semibold") ? "Segoe UI Semibold" : "Segoe UI";
     static bool Has(string f) => FontFamily.Families.Any(x => x.Name == f);
@@ -41,13 +41,13 @@ class SettingsForm : Form
         var def = new Stepper(s.WeeklyMinutes, 15, 60, 99 * 60, Hm, sc);
         var month = new Stepper(s.MonthlyMinutes, 60, 60, 744 * 60, Hm, sc);
         var monthOn = new Toggle(s.ShowMonthlyBar, sc);
-        var reset = new Label { Text = "Reset", AutoSize = true, Font = new Font(Semi, 8.5f), ForeColor = Theme.IsDark ? P.Brand : Color.FromArgb(11, 143, 90), Cursor = Cursors.Hand, BackColor = P.Card };
+        var reset = new Label { Text = "Reset", AutoSize = true, Font = new Font(Semi, 8.5f), ForeColor = Theme.BrandText, Cursor = Cursors.Hand, BackColor = P.Card };
         reset.Click += (_, _) => week.Value = def.Value;
         var island = new LookTile("Top island", island: true, s.Look != "Classic", sc);
         var classic = new LookTile("Classic", island: false, s.Look == "Classic", sc);
         island.Click += (_, _) => { island.Selected = true; classic.Selected = false; };
         classic.Click += (_, _) => { classic.Selected = true; island.Selected = false; };
-        var theme = new Segmented(["System", "Light", "Dark"], s.Theme, sc);
+        var theme = new Segmented(["System", "Light", "Dark", "Pink"], s.Theme, sc);
         var idle = new Toggle(s.IdleWarning, sc);
         var off = new Toggle(s.OffAlert, sc);
         var celebrate = new Toggle(s.Celebrate, sc);
