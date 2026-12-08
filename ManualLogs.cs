@@ -33,30 +33,38 @@ static partial class ManualLogs
     // (the portal 302s to a login page that has no grid rows) — the caller then shows tracked-only.
     public static async Task<List<Work>> RowsAsync(int userId, DateTime from, DateTime to)
     {
+        static string D(DateTime d) => d.ToString("dd MMM ,yyyy", CultureInfo.InvariantCulture); // "15 Sep ,2026"
+        var range = Uri.EscapeDataString($"{D(from)} - {D(to)}");
+        // The grid pages at ~100 rows, newest first: a busy month spills its oldest days onto page 2+.
+        // ponytail: 20-page cap (~2000 rows) so a markup change can't loop forever.
+        var rows = new List<Work>();
+        for (var page = 1; page <= 20; page++)
+        {
+            var html = await GetAsync($"/TimeSheetManagement/ManageTimeLogs?btnSearch=Search&UserId={userId}&UserIdList={userId}&FillterDate={range}&page={page}");
+            if (html == null) return new(); // partial month would undercount; show tracked-only instead
+            rows.AddRange(Parse(html));
+            if (!HasPage(html, page + 1)) break;
+        }
+        return rows;
+    }
+
+    // One portal page as the logged-in tracker user. Null on no token, offline, or an error status.
+    public static async Task<string?> GetAsync(string pathAndQuery)
+    {
         var token = Token();
-        if (string.IsNullOrEmpty(token)) return new();
+        if (string.IsNullOrEmpty(token)) return null;
         try
         {
-            static string D(DateTime d) => d.ToString("dd MMM ,yyyy", CultureInfo.InvariantCulture); // "15 Sep ,2026"
-            var range = Uri.EscapeDataString($"{D(from)} - {D(to)}");
-            // The grid pages at ~100 rows, newest first: a busy month spills its oldest days onto page 2+.
-            // ponytail: 20-page cap (~2000 rows) so a markup change can't loop forever.
-            var rows = new List<Work>();
-            for (var page = 1; page <= 20; page++)
-            {
-                var url = $"{BaseUrl}/TimeSheetManagement/ManageTimeLogs?btnSearch=Search&UserId={userId}&UserIdList={userId}&FillterDate={range}&page={page}";
-                using var req = new HttpRequestMessage(HttpMethod.Get, url);
-                req.Headers.TryAddWithoutValidation("Authorization", "bearer " + token);
-                req.Headers.TryAddWithoutValidation("X-Requested-With", "XMLHttpRequest");
-                using var resp = await Http.SendAsync(req);
-                if (!resp.IsSuccessStatusCode) return new(); // partial month would undercount; show tracked-only instead
-                var html = await resp.Content.ReadAsStringAsync();
-                rows.AddRange(Parse(html));
-                if (!HasPage(html, page + 1)) break;
-            }
-            return rows;
+            using var req = new HttpRequestMessage(HttpMethod.Get, BaseUrl + pathAndQuery);
+            req.Headers.TryAddWithoutValidation("Authorization", "bearer " + token);
+            req.Headers.TryAddWithoutValidation("X-Requested-With", "XMLHttpRequest");
+            var asked = req.RequestUri!.AbsolutePath;
+            using var resp = await Http.SendAsync(req);
+            // Expired token: the portal redirects to its login page, which would read as "no rows".
+            var redirected = resp.RequestMessage?.RequestUri?.AbsolutePath != asked;
+            return resp.IsSuccessStatusCode && !redirected ? await resp.Content.ReadAsStringAsync() : null;
         }
-        catch { return new(); } // offline / DNS / TLS: skip the overlay this cycle
+        catch { return null; } // offline / DNS / TLS: skip this cycle
     }
 
     // Grid rows look like: date | project | name | note | dur | dur | flag(U/I) | status [| "M"].

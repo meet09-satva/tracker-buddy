@@ -47,12 +47,16 @@ class SettingsForm : Form
         var classic = new LookTile("Classic", island: false, s.Look == "Classic", sc);
         island.Click += (_, _) => { island.Selected = true; classic.Selected = false; };
         classic.Click += (_, _) => { classic.Selected = true; island.Selected = false; };
-        var theme = new Segmented(["System", "Light", "Dark", "Pink"], s.Theme, sc);
+        var theme = new Segmented(["System", "Light", "Dark", "Pink", "Live"], s.Theme, sc);
         var idle = new Toggle(s.IdleWarning, sc);
         var off = new Toggle(s.OffAlert, sc);
         var celebrate = new Toggle(s.Celebrate, sc);
         var weekBar = new Toggle(s.ShowWeeklyBar, sc);
         var manual = new Toggle(s.MergeManual, sc);
+        var readLeave = new Toggle(s.ReadLeave, sc);
+        var holidays = new Dictionary<string, string>(s.Holidays);
+        var editHolidays = new Btn("Edit list", primary: false, sc) { BackColor = P.Card };
+        string HolidayCaption() => holidays.Count == 0 ? "None yet · paste the year's list" : $"{holidays.Count} saved · pink and yellow icons on hover";
         var keys = new KeyCaps(hotkey, sc);
         keys.Changed += k => hotkey = k;
 
@@ -73,7 +77,15 @@ class SettingsForm : Form
             Section("More"),
             Card(cw, Row(cw, "Weekly bar", "Calendar icon always opens the week view", weekBar),
                      Row(cw, "Portal manual logs", "Adds time you entered on the portal", manual),
-                     Row(cw, "Show / hide shortcut", "Click, then press new keys", keys)));
+                     Row(cw, "Show / hide shortcut", "Click, then press new keys", keys)),
+            Section("Days off"),
+            Card(cw, Row(cw, "Festival holidays", HolidayCaption(), editHolidays),
+                     Row(cw, "My leave from the portal", "Lowers targets on leave days", readLeave)));
+        editHolidays.Click += (_, _) =>
+        {
+            if (HolidayDialog(holidays) is { } h) holidays = h;
+            if (editHolidays.Parent is RowPanel row) row.CaptionText = HolidayCaption();
+        };
 
         var pad = S(20);
         var header = new Header(sc) { Location = new Point(pad, S(10)), Size = new Size(cw * 2 + S(16), S(56)) };
@@ -101,6 +113,8 @@ class SettingsForm : Form
             s.IdleWarning = idle.Checked;
             s.OffAlert = off.Checked;
             s.MergeManual = manual.Checked;
+            s.ReadLeave = readLeave.Checked;
+            s.Holidays = holidays;
             s.ShowWeeklyBar = weekBar.Checked;
             s.ShowMonthlyBar = monthOn.Checked;
             s.Celebrate = celebrate.Checked;
@@ -113,6 +127,37 @@ class SettingsForm : Form
     }
 
     protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.TitleBar(this); }
+
+    // Paste the company holiday list: one holiday per line, the date anywhere in it. Null = cancelled.
+    Dictionary<string, string>? HolidayDialog(Dictionary<string, string> current)
+    {
+        using var f = new Form
+        {
+            Text = "Festival holidays", Icon = Widget.AppIcon, FormBorderStyle = FormBorderStyle.FixedSingle, MaximizeBox = false, MinimizeBox = false,
+            StartPosition = FormStartPosition.CenterParent, AutoScaleMode = AutoScaleMode.None, BackColor = P.Window, ForeColor = P.Fg, Font = Body, TopMost = true,
+        };
+        f.HandleCreated += (_, _) => Theme.TitleBar(f);
+        var pad = S(16);
+        var hint = new Label { Text = "One per line, date anywhere: \"25 Dec 2026 Christmas\" or \"Diwali - 08/11/2026\".", AutoSize = false, Font = Caption, ForeColor = P.Sub, Bounds = new Rectangle(pad, pad, S(420), S(36)) };
+        var box = new TextBox
+        {
+            Multiline = true, ScrollBars = ScrollBars.Vertical, AcceptsReturn = true, Font = new Font(Text1, 10f), BorderStyle = BorderStyle.FixedSingle,
+            BackColor = FieldBg, ForeColor = P.Fg, Bounds = new Rectangle(pad, hint.Bottom + S(6), S(420), S(300)), Text = DaysOff.FormatHolidays(current),
+        };
+        var count = new Label { AutoSize = true, Font = Caption, ForeColor = P.Sub, Location = new Point(pad, box.Bottom + S(10)) };
+        void Count() => count.Text = $"{DaysOff.ParseHolidays(box.Text).Count} holidays found";
+        box.TextChanged += (_, _) => Count();
+        Count();
+        var ok = new Btn("Save", primary: true, sc);
+        var no = new Btn("Cancel", primary: false, sc);
+        ok.Location = new Point(box.Right - ok.Width, box.Bottom + S(10));
+        no.Location = new Point(ok.Left - S(10) - no.Width, ok.Top);
+        ok.Click += (_, _) => f.DialogResult = DialogResult.OK;
+        no.Click += (_, _) => f.DialogResult = DialogResult.Cancel;
+        f.Controls.AddRange([hint, box, count, ok, no]);
+        f.ClientSize = new Size(box.Right + pad, ok.Bottom + pad);
+        return f.ShowDialog(this) == DialogResult.OK ? DaysOff.ParseHolidays(box.Text) : null;
+    }
 
     // Enter saves, Esc cancels (the custom buttons aren't IButtonControl); the shortcut box keeps keys while it listens.
     protected override bool ProcessDialogKey(Keys keyData)
@@ -229,8 +274,10 @@ class SettingsForm : Form
     class RowPanel : Painted
     {
         readonly string title;
-        readonly string? caption;
+        string? caption;
         readonly Control right;
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public string? CaptionText { get => caption; set { caption = value; Invalidate(); } }
         public RowPanel(string title, string? caption, Control right, float sc) : base(sc)
         {
             (this.title, this.caption, this.right) = (title, caption, right);

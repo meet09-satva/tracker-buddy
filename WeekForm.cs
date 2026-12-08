@@ -128,7 +128,7 @@ class WeekForm : Form
         // Cricket-style: current rate vs required rate. Both leave today out, so today's unfinished hours don't drag C down.
         var today = Worked(DateTime.Today);
         var pastDays = daysWorked - (today > TimeSpan.Zero ? 1 : 0);
-        if (worked < monthly && Calc.NeedPerDay(monthly, worked - today, DateTime.Today) is TimeSpan need)
+        if (worked < monthly && Calc.NeedPerDay(monthly, worked - today, DateTime.Today, settings.Off) is TimeSpan need)
         {
             if (pastDays > 0)
             {

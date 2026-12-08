@@ -67,11 +67,11 @@ static class Calc
 
     // Hours a day still needed for the monthly goal: what was left this morning spread over the weekdays from
     // today to month end. Uses time before today, so the number stays put while you work. Null = no weekdays left.
-    // ponytail: Mon–Fri only, holidays/leave not known; add a per-month day count if that matters.
-    public static TimeSpan? NeedPerDay(TimeSpan required, TimeSpan workedBeforeToday, DateTime today)
+    // Mon–Fri, minus days off (holidays, full leave) when the caller passes them.
+    public static TimeSpan? NeedPerDay(TimeSpan required, TimeSpan workedBeforeToday, DateTime today, Func<DateTime, bool>? off = null)
     {
-        var days = Enumerable.Range(0, MonthStart(today).AddMonths(1).Subtract(today.Date).Days)
-            .Count(i => today.Date.AddDays(i).DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday));
+        var days = Enumerable.Range(0, MonthStart(today).AddMonths(1).Subtract(today.Date).Days).Select(i => today.Date.AddDays(i))
+            .Count(d => DaysOff.Weekday(d) && off?.Invoke(d) != true);
         if (days == 0) return null;
         var left = required - workedBeforeToday;
         return left > TimeSpan.Zero ? left / days : TimeSpan.Zero;
@@ -203,6 +203,18 @@ static class Calc
         Check(LiveMinutes(99, Min(3), Min(9)) == 0 && LiveMinutes(49, null, Min(9)) == 49, "live clamp / stopped");
         Check(WarnAt == Min(8), "warn at");
         Check(Signed(Min(-65)) == "−1:05" && Signed(Min(12)) == "+0:12" && Hm(Min(2550)) == "42:30", "format");
+
+        // Days off: a holiday or full leave day zeroes the day and cuts week + month; half-day leave is a half day
+        var off = new Settings { Holidays = new() { ["2026-12-25"] = "Christmas", ["2026-12-26"] = "Sat holiday" } };
+        off.Leave.Add(new Leave(new DateTime(2026, 12, 11), new DateTime(2026, 12, 11), 1, "PL", false));
+        off.Leave.Add(new Leave(new DateTime(2026, 12, 24), new DateTime(2026, 12, 24), .5, "PL", true));
+        var dec7 = new DateTime(2026, 12, 7);
+        Check(off.Daily(new DateTime(2026, 12, 25)) == TimeSpan.Zero && off.Daily(new DateTime(2026, 12, 11)) == TimeSpan.Zero, "day off zero");
+        Check(off.Daily(new DateTime(2026, 12, 24)) == Min(270) && off.Daily(new DateTime(2026, 12, 26)) == Min(510), "half leave; weekend holiday ignored");
+        Check(off.WeeklyFor(dec7) == Min(2040) && off.WeeklyFor(dec7.AddDays(14)) == Min(2550 - 510 - 240), "week cut by days off");
+        Check(off.MonthlyFor(dec7) == Min(9600 - 510 - 510 - 240), "month cut by days off");
+        Check(NeedPerDay(Min(600), TimeSpan.Zero, new DateTime(2026, 12, 21), off.Off) == Min(75), "need per day skips days off"); // 21–31 Dec: 9 weekdays minus the 25th
+        DaysOff.SelfTest(Check);
 
         ManualLogs.SelfTest();
         Island.SelfTest(Check);

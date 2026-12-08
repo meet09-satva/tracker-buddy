@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 namespace TrackerBuddy;
 
 record IslandState(Status S, TimeSpan Daily, TimeSpan WeekWorked, TimeSpan WeekRequired, TimeSpan MonthWorked, TimeSpan MonthRequired,
-    bool ShowWeek, bool ShowMonth, int FlexiMonth, TimeSpan Manual, string? Warn, string? Error);
+    bool ShowWeek, bool ShowMonth, int FlexiMonth, TimeSpan Manual, string? Warn, string? Error, IReadOnlyList<DayOff>? Offs = null);
 
 // "Top island" look: a black pill, top-centre by default. Drag it and it snaps to the nearest of six spots
 // (top/bottom × left/centre/right), remembers it, and always grows away from the screen edge it sits on.
@@ -22,7 +22,9 @@ class Island : Form
 
     static readonly Color Amber = Color.FromArgb(255, 179, 71), Gold = Color.FromArgb(255, 210, 62),
         Done_ = Color.FromArgb(56, 140, 255), // neon blue: target reached, in every skin
-        Orange = Color.FromArgb(255, 140, 66), Red = Color.FromArgb(255, 99, 99);
+        Orange = Color.FromArgb(255, 140, 66), Red = Color.FromArgb(255, 99, 99),
+        LeaveC = Color.FromArgb(255, 79, 216), HolidayC = Color.FromArgb(255, 225, 77); // days off: own leave pink, festival marigold
+    const float PopW = 262, PopRow = 21, PopPad = 12;
 
     // Colour skin: pill fill, text, bar colours (today / week / month), hairlines, hover sky and party rim.
     record Look(Color Ink, Color Text1, Color Text2, Color Track, Color Today, Color Week, Color Month, Color Label,
@@ -46,12 +48,30 @@ class Island : Form
         Color.FromArgb(255, 200, 228), Color.FromArgb(255, 95, 174), Color.FromArgb(255, 140, 198),
         [Color.FromArgb(230, 0, 122), Color.FromArgb(255, 140, 198), Color.FromArgb(155, 61, 255), Color.FromArgb(255, 95, 174), Color.FromArgb(255, 122, 69), Color.FromArgb(200, 60, 160)]);
 
+    // Day: light pill, deep bar colours that read on a light sky. Sky/Star/Glitter are the sun glow and cloud tints.
+    static readonly Look Day = new(Color.White, Color.FromArgb(27, 34, 53), Color.FromArgb(75, 84, 104), Color.FromArgb(30, 27, 34, 53),
+        Color.FromArgb(22, 163, 74), Color.FromArgb(8, 145, 178), Color.FromArgb(147, 51, 234), Color.FromArgb(27, 34, 53),
+        Color.FromArgb(60, 27, 34, 53), Color.FromArgb(26, 27, 34, 53), Color.FromArgb(42, 50, 69),
+        Color.FromArgb(255, 226, 140), Color.White, Color.White,
+        [Color.FromArgb(219, 39, 119), Color.FromArgb(217, 119, 6), Color.FromArgb(22, 163, 74), Color.FromArgb(8, 145, 178), Color.FromArgb(147, 51, 234), Color.FromArgb(234, 88, 12)]);
+
     static Look K = Classic;
+    static bool live; // "Live sky": day skies 6 AM – 7 PM, the night look otherwise
+    // ponytail: hard switch at 6:00 / 19:00 (day phases blend); fade day↔night too if the jump bothers anyone.
+    static bool DayNow() => DateTime.Now.Hour is >= 6 and < 19;
     static Color Ink => K.Ink; static Color Text1 => K.Text1; static Color Text2 => K.Text2; static Color Track => K.Track;
     static Color Green => K.Today; static Color Cyan => K.Week; static Color Purple => K.Month;
 
     // Called from Theme.Apply; open islands repaint on their next frame.
-    public static void Skin(string name) => K = name switch { "PinkNight" => PinkNight, "PinkDay" => PinkDay, _ => Classic };
+    public static void Skin(string name)
+    {
+        live = name == "Live";
+        K = name switch { "PinkNight" => PinkNight, "PinkDay" => PinkDay, "Day" => Day, "Live" => DayNow() ? Day : Classic, _ => Classic };
+    }
+
+    static bool LightSkin => K.Ink.GetBrightness() > .5f;
+    static Color LeaveCol => LightSkin ? Color.FromArgb(219, 39, 119) : LeaveC;
+    static Color HolidayCol => LightSkin ? Color.FromArgb(217, 119, 6) : HolidayC;
 
     static readonly string Family = FontFamily.Families.Any(f => f.Name == "Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
     static readonly string IconFamily = FontFamily.Families.Any(f => f.Name == "Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
@@ -82,7 +102,8 @@ class Island : Form
     Point dragFrom;
     string? message;
     DateTime messageUntil, lapStart, partyUntil, glowStart;
-    RectangleF gearRect, weekRect; // logical, relative to the pill
+    RectangleF gearRect, weekRect, offRect; // logical, relative to the pill
+    bool offHover; // pointer on the days-off icons: show the "Coming up" list
     float alpha = 1; // whole-window fade for show / hide
     bool closing;
     static readonly Graphics Meter = Graphics.FromImage(new Bitmap(1, 1));
@@ -215,7 +236,7 @@ class Island : Form
     // Leaving the full view: fold back into the pill, with the goal glow if anything is complete.
     void Unhover()
     {
-        hover = false;
+        hover = offHover = false;
         if (Done(st).Count > 0) glowStart = DateTime.Now;
         Kick();
     }
@@ -232,7 +253,7 @@ class Island : Form
 
     SizeF Target() =>
         closing ? new(PillH, PillH)
-        : hover ? new(FullW, PillH + Inner + Rows().Count * RowH + FootH + Outer)
+        : hover ? new(FullW, Math.Max(PillH + Inner + Rows().Count * RowH + FootH + Outer, offHover ? PillH + PopH() + 14 : 0))
         : st?.Warn != null || st?.Error != null || Saying ? new(BigW, BigH)
         : new(PillWidth(), PillH);
 
@@ -299,6 +320,11 @@ class Island : Form
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
+        if (e.Button == MouseButtons.None)
+        {
+            var o = hover && offRect.Contains(Logical(e.Location));
+            if (o != offHover) { offHover = o; Kick(); }
+        }
         if (e.Button != MouseButtons.Left) { Cursor = gearRect.Contains(Logical(e.Location)) || weekRect.Contains(Logical(e.Location)) ? Cursors.Hand : Cursors.Default; return; }
         var (dx, dy) = (e.X - dragFrom.X, e.Y - dragFrom.Y);
         if (!dragged && Math.Abs(dx) + Math.Abs(dy) < 4) return;
@@ -343,6 +369,7 @@ class Island : Form
     void Render()
     {
         if (st == null || !IsHandleCreated || !Visible) return;
+        if (live) K = DayNow() ? Day : Classic;
         var sc = DeviceDpi / 96f;
         var bw = (int)Math.Ceiling((size.Width + 2 * M) * sc);
         var bh = (int)Math.Ceiling((size.Height + 2 * M) * sc);
@@ -472,8 +499,10 @@ class Island : Form
         var x = DrawText(g, Calc.Hm(s.Worked), Time, Text1, 30, PillH / 2) + 8;
         var ring = new RectangleF(w - 10 - 24, PillH / 2 - 12, 24, 24);
         var sub = SubText();
-        if (x + g.MeasureString(sub, Sub, PointF.Empty, StringFormat.GenericTypographic).Width < ring.X - 6) // skip while still growing
+        var subEnd = x + g.MeasureString(sub, Sub, PointF.Empty, StringFormat.GenericTypographic).Width;
+        if (subEnd < ring.X - 6) // skip while still growing
             DrawText(g, sub, Sub, st.Warn != null ? Amber : Text2, x, PillH / 2);
+        offRect = hover ? OffIcons(g, subEnd + 10, ring.X - 10, head) : RectangleF.Empty;
         using (var tp = new Pen(Track, 4)) g.DrawEllipse(tp, ring);
         var ratio = (float)Ratio(s.Worked, st.Daily);
         if (ratio > 0)
@@ -506,6 +535,7 @@ class Island : Form
             weekRect = new RectangleF(gearRect.X - 30, gearRect.Y, 24, 24);
             DrawIcon(g, "", weekRect); // calendar
             DrawIcon(g, "", gearRect); // settings
+            if (offHover) Popover(g, w);
         }
         else
         {
@@ -517,6 +547,85 @@ class Island : Form
                 using var b = new SolidBrush(Color.FromArgb(a, K.Msg));
                 g.DrawString(text, Msg, b, new RectangleF(16, vy == 0 ? PillH : size.Height - BigH + 8, w - 32, BigH - PillH - 8), new StringFormat { Trimming = StringTrimming.EllipsisCharacter });
             }
+        }
+    }
+
+    // ---- days off ----
+
+    // Next leave (suitcase) and next festival holiday (sparkle), each with days to go, right-aligned before the ring.
+    // Returns their area for the pointer; empty when nothing is ahead or there's no room.
+    RectangleF OffIcons(Graphics g, float minX, float right, float head)
+    {
+        var offs = st?.Offs;
+        if (offs == null || offs.Count == 0) return RectangleF.Empty;
+        var items = new[] { offs.FirstOrDefault(o => !o.Holiday), offs.FirstOrDefault(o => o.Holiday) }.OfType<DayOff>().ToList();
+        static string Left(DayOff o) { var n = (o.From.Date - DateTime.Today).Days; return n <= 0 ? "today" : $"{n}d"; }
+        var widths = items.Select(o => 14 + 3 + g.MeasureString(Left(o), Small, PointF.Empty, StringFormat.GenericTypographic).Width).ToList();
+        var total = widths.Sum() + 12 * (items.Count - 1);
+        var x = right - total;
+        if (x < minX) return RectangleF.Empty; // still growing
+        var mid = PillH / 2;
+        for (var i = 0; i < items.Count; i++)
+        {
+            var c = items[i].Holiday ? HolidayCol : LeaveCol;
+            var icon = new RectangleF(x, mid - 7, 14, 14);
+            if (offHover) { using var hb = new SolidBrush(Color.FromArgb(40, c)); using var hp = Round(RectangleF.Inflate(icon, 3, 3) with { Width = widths[i] + 6 }, 6); g.FillPath(hb, hp); }
+            if (items[i].Holiday) Sparkle(g, icon, c); else Suitcase(g, icon, c);
+            DrawText(g, Left(items[i]), Small, c, x + 17, mid);
+            x += widths[i] + 12;
+        }
+        return new RectangleF(right - total - 4, head + mid - 12, total + 8, 24);
+    }
+
+    static void Suitcase(Graphics g, RectangleF r, Color c)
+    {
+        using var p = new Pen(c, 1.6f) { LineJoin = LineJoin.Round };
+        using var body = Round(new RectangleF(r.X + 1, r.Y + 4, r.Width - 2, r.Height - 5), 2);
+        g.DrawPath(p, body);
+        g.DrawLines(p, new PointF[] { new(r.X + 4.5f, r.Y + 4), new(r.X + 4.5f, r.Y + 1.5f), new(r.Right - 4.5f, r.Y + 1.5f), new(r.Right - 4.5f, r.Y + 4) });
+    }
+
+    static void Sparkle(Graphics g, RectangleF r, Color c)
+    {
+        var (cx, cy, o, i) = (r.X + r.Width / 2, r.Y + r.Height / 2, r.Width / 2, r.Width / 7);
+        PointF[] pts = [new(cx, cy - o), new(cx + i, cy - i), new(cx + o, cy), new(cx + i, cy + i), new(cx, cy + o), new(cx - i, cy + i), new(cx - o, cy), new(cx - i, cy - i)];
+        using var p = new Pen(c, 1.6f) { LineJoin = LineJoin.Round };
+        g.DrawPolygon(p, pts);
+    }
+
+    float PopH() => PopPad * 2 + 20 + (st?.Offs?.Count ?? 0) * PopRow;
+
+    // "Coming up": the next days off by date, in a dark card between the header row and the details.
+    void Popover(Graphics g, float w)
+    {
+        var offs = st?.Offs;
+        if (offs == null || offs.Count == 0) return;
+        var h = PopH();
+        var r = new RectangleF(w - Edge - PopW + 6, vy == 0 ? PillH + 4 : size.Height - PillH - 4 - h, PopW, h);
+        using (var path = Round(r, 12))
+        {
+            using var fill = new SolidBrush(Color.FromArgb(250, Ink));
+            g.FillPath(fill, path);
+            using var edge = new Pen(K.Edge, 1);
+            g.DrawPath(edge, path);
+        }
+        var y = r.Y + PopPad + 10;
+        DrawText(g, "Coming up", Small, Text1, r.X + PopPad, y);
+        y += 20;
+        foreach (var o in offs)
+        {
+            var c = o.Holiday ? HolidayCol : LeaveCol;
+            using (var dot = new SolidBrush(c))
+                if (o.Half) g.FillPie(dot, r.X + PopPad, y - 4, 8, 8, 90, 180); else g.FillEllipse(dot, r.X + PopPad, y - 4, 8, 8);
+            var when = o.From == o.To ? $"{o.From:ddd d MMM}" : $"{o.From:d MMM} – {o.To:d MMM}";
+            var name = o.Name + (o.Pending ? " · applied" : "");
+            var until = DaysOff.Until(o.From, DateTime.Today);
+            var uw = g.MeasureString(until, Small, PointF.Empty, StringFormat.GenericTypographic).Width;
+            DrawText(g, until, Small, Text2, r.Right - PopPad - uw, y);
+            using var tb = new SolidBrush(Text1);
+            g.DrawString($"{when} · {name}", Small, tb, new RectangleF(r.X + PopPad + 14, y - 9, r.Width - PopPad * 2 - 14 - uw - 8, 18),
+                new StringFormat(StringFormat.GenericTypographic) { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap });
+            y += PopRow;
         }
     }
 
@@ -540,6 +649,7 @@ class Island : Form
         var full = Target().Height;
         var k = Math.Clamp((h - PillH) / Math.Max(1, full - PillH), 0, 1); // fade in with the opening
         if (k <= 0) return;
+        if (K == Day) { DaySky(g, w, h, k); return; }
         using (var sky = new GraphicsPath())
         {
             sky.AddEllipse(w * .2f, -h * .9f, w * 1.3f, h * 1.9f); // glow from the top-right corner
@@ -560,6 +670,44 @@ class Island : Form
             g.DrawLine(pen, x - len / 2, y, x + len / 2, y);
             g.DrawLine(pen, x, y - len / 2, x, y + len / 2);
             g.FillEllipse(b, x - 1, y - 1, 2, 2);
+        }
+    }
+
+    // Day skies by the clock: morning sunrise, afternoon blue, soft evening; each blends into the next over an hour.
+    record struct Phase(Color Top, Color Bottom, Color Sun, float SunX, float SunY, int SunA);
+    static readonly Phase Morning = new(Color.FromArgb(220, 235, 255), Color.FromArgb(255, 225, 200), Color.FromArgb(255, 196, 140), .08f, 1f, 190),
+        Afternoon = new(Color.FromArgb(207, 228, 255), Color.FromArgb(244, 249, 255), Color.FromArgb(255, 226, 140), .92f, .02f, 170),
+        Evening = new(Color.FromArgb(238, 241, 248), Color.FromArgb(251, 241, 234), Color.FromArgb(255, 214, 170), .98f, 1f, 190);
+
+    static (Phase A, Phase B, float T) PhaseAt(double hour) =>
+        live && hour < 10.5 ? (Morning, Morning, 0) : live && hour < 11.5 ? (Morning, Afternoon, (float)(hour - 10.5))
+        : !live || hour < 15.5 ? (Afternoon, Afternoon, 0) : hour < 16.5 ? (Afternoon, Evening, (float)(hour - 15.5)) : (Evening, Evening, 0);
+
+    static Color Mix(Color a, Color b, float t, int alpha = 255) =>
+        Color.FromArgb(alpha, (int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
+
+    static void DaySky(Graphics g, float w, float h, float k)
+    {
+        var (a, b, t) = PhaseAt(DateTime.Now.TimeOfDay.TotalHours); // Light theme (not live): afternoon all day
+        var alpha = (int)(255 * k);
+        using (var bg = new LinearGradientBrush(new RectangleF(0, 0, w, h + 1), Mix(a.Top, b.Top, t, alpha), Mix(a.Bottom, b.Bottom, t, alpha), 90f))
+            g.FillRectangle(bg, 0, 0, w, h);
+        var (sx, sy) = ((a.SunX + (b.SunX - a.SunX) * t) * w, (a.SunY + (b.SunY - a.SunY) * t) * h);
+        using (var sun = new GraphicsPath())
+        {
+            var rr = w * .45f;
+            sun.AddEllipse(sx - rr, sy - rr, rr * 2, rr * 2);
+            using var pb = new PathGradientBrush(sun) { CenterColor = Mix(a.Sun, b.Sun, t, (int)((a.SunA + (b.SunA - a.SunA) * t) * k)), SurroundColors = [Color.FromArgb(0, a.Sun)] };
+            g.FillPath(pb, sun);
+        }
+        var drift = (float)(Environment.TickCount64 / 1000.0 * 1.5 % (w + 160)); // clouds glide right, ~1.5 px/s
+        foreach (var (cx, cy, cw) in new[] { (.15f, .25f, 130f), (.55f, .7f, 110f), (.85f, .3f, 90f) })
+        {
+            var x = (cx * w + drift) % (w + 160) - 80;
+            using var cloud = new GraphicsPath();
+            cloud.AddEllipse(x - cw / 2, cy * h - cw / 6, cw, cw / 3);
+            using var cb = new PathGradientBrush(cloud) { CenterColor = Color.FromArgb((int)(200 * k), Color.White), SurroundColors = [Color.FromArgb(0, Color.White)] };
+            g.FillPath(cb, cloud);
         }
     }
 
@@ -675,7 +823,13 @@ class Island : Form
         check(Done(G(100, 2600, 9500, showMonth: false)) is [var w1] && w1 == Cyan, "glow week, month bar off");
         Skin("PinkNight");
         check(Done(G(510, 2600, 9500)) is [var d2, var w2, var m2] && d2 == Done_ && w2 == PinkNight.Week && m2 == PinkNight.Month, "pink skin bars, done stays blue");
+        Skin("Live");
+        var (m8, _, t8) = PhaseAt(8);
+        var (_, b11, t11) = PhaseAt(11);
+        check(m8 == Morning && t8 == 0 && b11 == Afternoon && Math.Abs(t11 - .5f) < .01f && PhaseAt(17).A == Evening, "live sky phases");
+        Skin("Day");
+        check(PhaseAt(8).A == Afternoon && PhaseAt(17).A == Afternoon && LightSkin && LeaveCol != LeaveC, "light theme: afternoon sky, deep icons");
         Skin("Classic");
-        check(Green == Color.FromArgb(57, 255, 20), "classic skin back");
+        check(Green == Color.FromArgb(57, 255, 20) && !LightSkin, "classic skin back");
     }
 }

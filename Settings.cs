@@ -22,6 +22,9 @@ class Settings
     public string Theme { get; set; } = "System"; // System / Light / Dark / Pink
     public string Look { get; set; } = "Island"; // Island (top-centre pill) / Classic (corner pill + card)
     public string IslandSlot { get; set; } = "0.5,0"; // where the island snaps: x 0/0.5/1 (left/centre/right), y 0/1 (top/bottom)
+    public Dictionary<string, string> Holidays { get; set; } = new(); // "yyyy-MM-dd" → festival name, pasted in Settings
+    public bool ReadLeave { get; set; } = true; // read own leave from the portal's My Leaves
+    public List<Leave> Leave { get; set; } = new(); // last good copy from the portal, so targets hold offline
 
     public const int FlexiMax = 120; // company rule: 2:00 of flexi leave per month
 
@@ -29,9 +32,28 @@ class Settings
 
     public TimeSpan Daily() => TimeSpan.FromMinutes(DailyMinutes);
 
-    // Day target: half-day override or the default, minus any flexi leave taken that day.
-    public TimeSpan Daily(DateTime day) =>
-        TimeSpan.FromMinutes((DayOverrides.TryGetValue(Key(day), out var m) ? m : DailyMinutes) - FlexiOn(day));
+    // Day target: 0 on a festival holiday or a full leave day (Mon–Fri), a half day for half-day leave or the
+    // half-day override, else the default; minus any flexi leave taken that day.
+    public TimeSpan Daily(DateTime day)
+    {
+        var leave = LeaveOn(day);
+        var m = DaysOff.Weekday(day) && (Holidays.ContainsKey(Key(day)) || leave >= 1) ? 0
+            : DayOverrides.TryGetValue(Key(day), out var o) ? o
+            : leave > 0 ? HalfDayMinutes
+            : DailyMinutes;
+        return TimeSpan.FromMinutes(Math.Max(0, m - FlexiOn(day)));
+    }
+
+    // 1 = full day of leave, 0.5 = half day, 0 = none. A range covers its weekdays; a lone day under 1 is a half day.
+    public double LeaveOn(DateTime day)
+    {
+        var d = day.Date;
+        var l = Leave.FirstOrDefault(x => x.From <= d && d <= x.To);
+        return l == null || !DaysOff.Weekday(d) ? 0 : l.From == l.To && l.Days is > 0 and < 1 ? .5 : 1;
+    }
+
+    // Holidays and full leave days: nothing to work.
+    public bool Off(DateTime day) => Daily(day) == TimeSpan.Zero;
 
     public bool HalfDay(DateTime day) => DayOverrides.ContainsKey(Key(day));
 
@@ -61,8 +83,14 @@ class Settings
         return true;
     }
 
-    // Monthly goal shrinks by the month's flexi leave.
-    public TimeSpan MonthlyFor(DateTime day) => TimeSpan.FromMinutes(MonthlyMinutes - FlexiInMonth(day));
+    // Monthly goal shrinks by each weekday's cut: holidays, leave, half days and flexi leave.
+    public TimeSpan MonthlyFor(DateTime day)
+    {
+        var first = new DateTime(day.Year, day.Month, 1);
+        var cut = Enumerable.Range(0, DateTime.DaysInMonth(day.Year, day.Month)).Select(i => first.AddDays(i)).Where(DaysOff.Weekday)
+            .Sum(d => DailyMinutes - (int)Daily(d).TotalMinutes);
+        return TimeSpan.FromMinutes(Math.Max(0, MonthlyMinutes - cut));
+    }
 
     // An explicit week override wins; otherwise the default week shrinks by each half day's cut.
     public TimeSpan WeeklyFor(DateTime monday)

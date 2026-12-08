@@ -49,6 +49,10 @@ class Widget : Form
     // Manual logs change rarely (a user adds a few a day), so poll the portal gently. Startup, toggling
     // the setting on, and the tray Refresh each fetch immediately (they leave manualAt unset).
     static readonly TimeSpan ManualEvery = TimeSpan.FromMinutes(30);
+    // Leave changes even more rarely: launch, every 6 hours, and tray Refresh.
+    static readonly TimeSpan LeaveEvery = TimeSpan.FromHours(6);
+    DateTime leaveAt;
+    bool leaveBusy;
     string? warn, error;
     bool idleWarned, wasRunning, warned, doneAlerted, expanded, dragged, settingsOpen;
     DateTime alertDay;
@@ -117,7 +121,7 @@ class Widget : Form
         };
         menu.Items.Add(halfItem);
         menu.Items.Add(flexiItem);
-        menu.Items.Add("Refresh", null, (_, _) => { manualAt = default; Refresh_(); }); // force manual re-fetch on demand
+        menu.Items.Add("Refresh", null, (_, _) => { manualAt = leaveAt = default; Refresh_(); }); // force portal re-fetch on demand
         menu.Items.Add("Check for updates", null, async (_, _) => await Updater.CheckAsync(tray, manual: true));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit", null, (_, _) => { tray.Visible = false; Application.Exit(); });
@@ -199,7 +203,7 @@ class Widget : Form
         if (last == null) return;
         var today = DateTime.Today;
         island.Update(new IslandState(last, settings.Daily(today), weekWorked, WeekRequired(), monthWorked, settings.MonthlyFor(today),
-            settings.ShowWeeklyBar, settings.ShowMonthlyBar, settings.FlexiInMonth(today), manualToday, warn, error));
+            settings.ShowWeeklyBar, settings.ShowMonthlyBar, settings.FlexiInMonth(today), manualToday, warn, error, DaysOff.Upcoming(settings, today, 4)));
     }
 
     void ToggleVisible()
@@ -266,6 +270,7 @@ class Widget : Form
             else if (userId is int uid && !manualBusy && now - manualAt > ManualEvery)
                 _ = FetchManualAsync(uid, from, now.Date); // covers this week and month
             manualToday = manual.TryGetValue(now.Date, out var mt) ? mt : TimeSpan.Zero;
+            if (settings.ReadLeave && !leaveBusy && now - leaveAt > LeaveEvery) _ = FetchLeaveAsync(now.Date);
 
             last = Calc.Compute(logs.Where(l => l.Start.Date == now.Date).ToList(), logId, minutes, running, now, settings.Daily(DateTime.Today), manualToday);
             var mon = Calc.Monday(now);
@@ -288,6 +293,23 @@ class Widget : Form
     }
 
     TimeSpan WeekRequired() => settings.WeeklyFor(Calc.Monday(DateTime.Now));
+
+    // Own leave from the portal's My Leaves. Kept in settings so targets hold when offline; a failed call keeps the old copy.
+    async Task FetchLeaveAsync(DateTime today)
+    {
+        leaveBusy = true;
+        leaveAt = DateTime.Now;
+        try
+        {
+            if (await DaysOff.FetchLeaveAsync(today) is { } leave && !leave.SequenceEqual(settings.Leave))
+            {
+                settings.Leave = leave;
+                settings.Save();
+                Refresh_();
+            }
+        }
+        finally { leaveBusy = false; }
+    }
 
     // Manual logs live only on the portal; fetch them off the UI thread and repaint when they land.
     // manualAt is set up front so a slow or failed call doesn't retry on every 30 s tick.
@@ -600,7 +622,7 @@ class Widget : Form
         if (settings.ShowMonthlyBar)
         {
             var monthly = settings.MonthlyFor(DateTime.Today);
-            var need = monthWorked < monthly ? Calc.NeedPerDay(monthly, monthWorked - s.Worked, DateTime.Today) : null;
+            var need = monthWorked < monthly ? Calc.NeedPerDay(monthly, monthWorked - s.Worked, DateTime.Today, settings.Off) : null;
             GoalRow($"{DateTime.Today:MMMM}", monthWorked, monthly, Purple, need is TimeSpan n ? $"R {Calc.Hm(n)}/day" : null); // required rate; hours left is in the month view
         }
         var footerY = y;

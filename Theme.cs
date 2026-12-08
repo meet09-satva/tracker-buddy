@@ -60,10 +60,11 @@ static class Theme
         {
             "Light" => LightP,
             "Dark" => DarkP,
+            "Live" => LightP, // windows stay light; the island follows the clock
             "Pink" => SystemLight() ? PinkDayP : PinkNightP,
             _ => SystemLight() ? LightP : DarkP,
         };
-        Island.Skin(IsPink ? IsDark ? "PinkNight" : "PinkDay" : "Classic");
+        Island.Skin(mode == "Live" ? "Live" : IsPink ? IsDark ? "PinkNight" : "PinkDay" : IsDark ? "Classic" : "Day");
     }
 
     static bool SystemLight()
