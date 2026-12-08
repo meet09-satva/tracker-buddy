@@ -70,6 +70,18 @@ class WeekForm : Form
 
     static Color?[] Colored(int n, int col, Color c) { var a = new Color?[n]; a[col] = c; return a; }
 
+    // Day-off tag for the Day column: festival name, or own leave (pink), "applied" until approved.
+    (string Text, Color? Color) OffTag(DateTime d)
+    {
+        if (DaysOff.Weekday(d) && settings.Holidays.TryGetValue(Settings.Key(d), out var name))
+            return ("  " + name, Theme.IsDark ? Color.FromArgb(255, 225, 77) : Color.FromArgb(217, 119, 6));
+        var share = settings.LeaveOn(d);
+        if (share == 0) return ("", null);
+        var approved = settings.Leave.First(x => x.From <= d.Date && d.Date <= x.To).Approved;
+        return ((share < 1 ? "  ½ leave" : "  Leave") + (approved ? "" : " · applied"),
+            Theme.IsDark ? Color.FromArgb(255, 79, 216) : Color.FromArgb(219, 39, 119));
+    }
+
     void ShowWeek()
     {
         var today = DateTime.Today;
@@ -82,20 +94,28 @@ class WeekForm : Form
             var d = monday.AddDays(i);
             var label = d.ToString("ddd, MMM d") + (settings.HalfDay(d) ? "  ½ day" : "")
                 + (settings.FlexiOn(d) > 0 ? $"  flexi {Calc.Hm(TimeSpan.FromMinutes(settings.FlexiOn(d)))}" : "");
+            var off = OffTag(d);
+            label += off.Text;
             var man = manual.TryGetValue(d, out var mm) ? mm : TimeSpan.Zero;
             var has = days.TryGetValue(d, out var day);
-            if (!has && man == TimeSpan.Zero) { rows.Add(new([label, "—", "—", "—", ""], Faint: true, Today: d == today)); continue; }
+            if (!has && man == TimeSpan.Zero)
+            {
+                rows.Add(new([label, "—", "—", "—", ""], off.Color is Color oc ? Colored(5, 0, oc) : null, Faint: true, Today: d == today));
+                continue;
+            }
             var dayWorked = Worked(d);
             var diff = dayWorked - settings.Daily(d);
             worked += dayWorked;
             var workedText = Calc.Hm(dayWorked) + (man > TimeSpan.Zero ? $"  +{(int)man.TotalMinutes}m" : "");
+            var colors = Colored(5, 4, diff < TimeSpan.Zero ? Bad : Good);
+            colors[0] = off.Color;
             rows.Add(new([label, has ? day!.First.ToString("h:mm tt") : "—", has ? day!.Last.ToString("h:mm tt") : "—", workedText, Calc.Signed(diff)],
-                Colored(5, 4, diff < TimeSpan.Zero ? Bad : Good), Today: d == today));
+                colors, Today: d == today));
         }
         rows.Add(Total("Week", "", worked, required));
         var left = required - worked;
         Show("This week", $"Week of {monday:MMM d} · {Calc.Hm(worked)} of {Calc.Hm(required)}" + (left > TimeSpan.Zero ? $" · {Calc.Hm(left)} to go" : " · done"),
-            [("Day", 200, false), ("First start", 100, true), ("Last stop", 100, true), ("Worked", 110, true), ($"vs {Calc.Hm(settings.Daily())}", 90, true)], rows);
+            [("Day", 250, false), ("First start", 100, true), ("Last stop", 100, true), ("Worked", 110, true), ($"vs {Calc.Hm(settings.Daily())}", 90, true)], rows);
     }
 
     void ShowMonth()
