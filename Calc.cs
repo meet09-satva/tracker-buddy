@@ -53,9 +53,12 @@ static class Calc
     // The tracker writes a time slot every 10 min while a log runs. If the PC sleeps mid-log, the log's end
     // can be stamped days later (seen: Oct 16 18:46 → Oct 21 09:33, portal 00:10). So a log ends no later than
     // its first unbroken run of slots; no break in the slots = trust the DB end.
+    // A gap alone is fine: the tracker normally saves End = Start + counted seconds, so sleep is already left out.
+    // Only a log longer than all its slots can cover (plus one slot of slack) has a bad end.
     public static DateTime SlotCap(DateTime start, DateTime end, IReadOnlyList<TimeSpan> slots)
     {
         var step = TimeSpan.FromMinutes(10);
+        if (end - start <= (slots.Count + 1) * step) return end;
         for (var i = 1; i < slots.Count; i++)
             if ((slots[i] - slots[i - 1] + TimeSpan.FromDays(1)).Ticks % TimeSpan.TicksPerDay != step.Ticks)
             {
@@ -155,6 +158,8 @@ static class Calc
         Check(SlotCap(slept, new DateTime(2026, 10, 21, 9, 33, 0), [S(18, 40), S(18, 50), S(9, 10), S(9, 20)]) == slept.Date + S(19, 0), "slot gap caps log");
         Check(SlotCap(T(10, 3), T(11, 0), [S(10, 0), S(10, 10), S(10, 20), S(10, 30), S(10, 40), S(10, 50)]) == T(11, 0), "unbroken slots keep end");
         Check(SlotCap(T(10, 3), T(10, 30), [S(10, 0), S(10, 10), S(10, 20), S(10, 30), S(11, 50)]) == T(10, 30), "late gap keeps earlier end");
+        // 1 h worked, 1:30 asleep, 1 h worked in one log: the tracker saves 2:00, keep all of it
+        Check(SlotCap(T(10, 0), T(12, 0), [S(10, 0), S(10, 10), S(10, 20), S(10, 30), S(10, 40), S(10, 50), S(12, 30), S(12, 40), S(12, 50), S(13, 0), S(13, 10), S(13, 20)]) == T(12, 0), "sleep gap keeps counted time");
         Check(SlotCap(slept, slept.AddHours(6), [S(23, 50), S(0, 0), S(0, 10)]) == slept.AddHours(6), "midnight wrap is unbroken");
         var aug = day with { Date = new DateTime(2026, 8, 31), Worked = Min(100) };
         Check(MonthWorked([.. week, aug], MonthStart(T(10, 0))) == Min(850), "month worked"); // Aug 31 excluded
