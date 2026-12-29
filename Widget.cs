@@ -102,8 +102,9 @@ class Widget : Form
             halfItem.ToolTipText = flexi > 0 ? "Today has flexi leave; a day can't be both" : null;
             var left = Settings.FlexiMax - settings.FlexiInMonth(today);
             flexiItem.Text = $"Flexi leave today ({Calc.Hm(TimeSpan.FromMinutes(left))} left this month)";
-            flexiItem.Enabled = !half && (flexi > 0 || left > 0);
-            flexiItem.ToolTipText = half ? "Today is a half day; a day can't be both" : null;
+            var fromPortal = settings.FlexiFromPortal(today);
+            flexiItem.Enabled = !half && !fromPortal && (flexi > 0 || left > 0);
+            flexiItem.ToolTipText = half ? "Today is a half day; a day can't be both" : fromPortal ? $"{Calc.Hm(TimeSpan.FromMinutes(flexi))} today, read from OM" : null;
             flexiItem.DropDownItems.Clear();
             var avail = settings.FlexiAvailable(today);
             for (var m = 15; m <= Settings.FlexiMax; m += 15)
@@ -300,11 +301,12 @@ class Widget : Form
         leaveAt = DateTime.Now;
         try
         {
-            var leave = await DaysOff.FetchLeaveAsync(today) ?? settings.Leave;
+            var (leave, flexi) = await DaysOff.FetchLeaveAsync(today) ?? (settings.Leave, settings.PortalFlexi);
             var holidays = await DaysOff.FetchHolidaysAsync() is { } h ? DaysOff.MergePortal(settings.Holidays, h, today) : settings.Holidays;
-            if (!leave.SequenceEqual(settings.Leave) || !holidays.OrderBy(kv => kv.Key).SequenceEqual(settings.Holidays.OrderBy(kv => kv.Key)))
+            if (!leave.SequenceEqual(settings.Leave) || !flexi.OrderBy(kv => kv.Key).SequenceEqual(settings.PortalFlexi.OrderBy(kv => kv.Key)) || !holidays.OrderBy(kv => kv.Key).SequenceEqual(settings.Holidays.OrderBy(kv => kv.Key)))
             {
                 settings.Leave = leave;
+                settings.PortalFlexi = flexi;
                 settings.Holidays = holidays;
                 settings.Save();
                 Refresh_();

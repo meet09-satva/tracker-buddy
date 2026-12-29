@@ -20,6 +20,7 @@ class Settings
     public int MonthlyMinutes { get; set; } = 160 * 60;
     public bool ShowMonthlyBar { get; set; } = false; // dedicated projects have a monthly goal; service projects don't
     public Dictionary<string, int> Flexi { get; set; } = new(); // "yyyy-MM-dd" → flexi leave minutes taken that day
+    public Dictionary<string, int> PortalFlexi { get; set; } = new(); // same, from approved requests on the portal; wins over Flexi
     public string Theme { get; set; } = "System"; // System / Light / Dark / Pink
     public string Look { get; set; } = "Island"; // Island (top-centre pill) / Classic (corner pill + card)
     public string IslandSlot { get; set; } = "0.5,0"; // where the island snaps: x 0/0.5/1 (left/centre/right), y 0/1 (top/bottom)
@@ -67,18 +68,33 @@ class Settings
         return true;
     }
 
-    public int FlexiOn(DateTime day) => Flexi.TryGetValue(Key(day), out var m) ? m : 0;
+    public bool FlexiFromPortal(DateTime day) => PortalFlexi.ContainsKey(Key(day));
 
-    public int FlexiInMonth(DateTime day) =>
-        Flexi.Where(kv => kv.Key.StartsWith(day.ToString("yyyy-MM-", CultureInfo.InvariantCulture))).Sum(kv => kv.Value);
+    public int FlexiOn(DateTime day) => FlexiMonth(day).GetValueOrDefault(Key(day));
+
+    public int FlexiInMonth(DateTime day) => FlexiMonth(day).Values.Sum();
+
+    // The month's flexi per day, 2:00 in total: the portal's days first, then days set by hand. A half day takes none.
+    Dictionary<string, int> FlexiMonth(DateTime day)
+    {
+        var month = day.ToString("yyyy-MM-", CultureInfo.InvariantCulture);
+        var left = FlexiMax;
+        var used = new Dictionary<string, int>();
+        foreach (var (key, minutes) in PortalFlexi.OrderBy(kv => kv.Key).Concat(Flexi.Where(kv => !PortalFlexi.ContainsKey(kv.Key)).OrderBy(kv => kv.Key)))
+        {
+            if (!key.StartsWith(month) || DayOverrides.ContainsKey(key)) continue;
+            left -= used[key] = Math.Min(minutes, left);
+        }
+        return used;
+    }
 
     // Minutes this day may still take: the month's unused allowance plus what the day already has.
     public int FlexiAvailable(DateTime day) => HalfDay(day) ? 0 : FlexiMax - FlexiInMonth(day) + FlexiOn(day);
 
-    // 0 clears. Refused on a half day or past the month's allowance.
+    // 0 clears. Refused on a half day, past the month's allowance, or when the portal already has the day.
     public bool SetFlexi(DateTime day, int minutes)
     {
-        if (minutes < 0 || minutes > FlexiAvailable(day) && minutes > 0) return false;
+        if (FlexiFromPortal(day) || minutes < 0 || minutes > FlexiAvailable(day) && minutes > 0) return false;
         if (minutes == 0) Flexi.Remove(Key(day));
         else Flexi[Key(day)] = minutes;
         return true;
