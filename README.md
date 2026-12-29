@@ -20,6 +20,12 @@ Updates install automatically (checked at start and every 6 hours). Right-click 
   Tick **Show monthly goal** for dedicated projects with a monthly hours target (off by default).
 - **Calendar** icon → Week, Month and Projects views. The month total shows **C** (your current hours/day) and
   **R** (hours/day needed on the remaining weekdays to reach the monthly target).
+- **Catch up** (on hover, only when you're behind): the hours to reach today so the week completes by Friday.
+  Your leave and the company holidays are read from OM and counted.
+- **Break reminder**: after 90 minutes of non-stop work the pill suggests a 5-minute break, once more 30 minutes later.
+  No sound. Change it to 60 or 120 minutes, or turn it off, in Settings.
+- **Water reminder** (off by default): "Time for some water" every 30 minutes of tracked time, with an aqua rim.
+  No sound. Turn it on in Settings.
 - **Ctrl+Alt+B** shows / hides the widget (changeable in Settings).
 - Uninstall from Windows **Settings → Apps**.
 

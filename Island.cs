@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 namespace TrackerBuddy;
 
 record IslandState(Status S, TimeSpan Daily, TimeSpan WeekWorked, TimeSpan WeekRequired, TimeSpan MonthWorked, TimeSpan MonthRequired,
-    bool ShowWeek, bool ShowMonth, int FlexiMonth, TimeSpan Manual, string? Warn, string? Error, IReadOnlyList<DayOff>? Offs = null);
+    bool ShowWeek, bool ShowMonth, int FlexiMonth, TimeSpan Manual, string? Warn, string? Error, IReadOnlyList<DayOff>? Offs = null, TimeSpan? CatchUp = null);
 
 // "Top island" look: a black pill, top-centre by default. Drag it and it snaps to the nearest of six spots
 // (top/bottom × left/centre/right), remembers it, and always grows away from the screen edge it sits on.
@@ -16,44 +16,41 @@ record IslandState(Status S, TimeSpan Daily, TimeSpan WeekWorked, TimeSpan WeekR
 // Drawn with per-pixel alpha (UpdateLayeredWindow) so the rounded edge and shadow stay smooth.
 class Island : Form
 {
+    const int WaterLaps = 3;
     const int LapEvery = 5; // worked minutes per rim lap; ponytail: fixed for now, make it a setting if people ask
     const float M = 16, PillW = 300, PillH = 44, BigW = 380, BigH = 92, FullW = 400, RowH = 28, FootH = 30, Inner = 8, Outer = 14, Edge = 18;
-    static readonly TimeSpan GlowTime = TimeSpan.FromSeconds(2.6), LapTime = TimeSpan.FromSeconds(2.4), SayTime = TimeSpan.FromSeconds(4), Fifteen = TimeSpan.FromMinutes(15);
+    static readonly TimeSpan GlowTime = TimeSpan.FromSeconds(2.6), LapTime = TimeSpan.FromSeconds(2.4), SayTime = TimeSpan.FromSeconds(4), NudgeTime = TimeSpan.FromSeconds(8), Fifteen = TimeSpan.FromMinutes(15);
 
-    static readonly Color Amber = Color.FromArgb(255, 179, 71), Gold = Color.FromArgb(255, 210, 62),
+    static readonly Color Amber = Color.FromArgb(255, 179, 71),
         Done_ = Color.FromArgb(56, 140, 255), // neon blue: target reached, in every skin
         Orange = Color.FromArgb(255, 140, 66), Red = Color.FromArgb(255, 99, 99),
         LeaveC = Color.FromArgb(255, 79, 216), HolidayC = Color.FromArgb(255, 225, 77); // days off: own leave pink, festival marigold
     const float PopW = 262, PopRow = 21, PopPad = 12;
 
-    // Colour skin: pill fill, text, bar colours (today / week / month), hairlines, hover sky and party rim.
+    // Colour skin: pill fill, text, bar colours (today / week / month), hairlines, and hover sky.
     record Look(Color Ink, Color Text1, Color Text2, Color Track, Color Today, Color Week, Color Month, Color Label,
-        Color Edge, Color Hair, Color Msg, Color Sky, Color Star, Color Glitter, Color[] Party);
+        Color Edge, Color Hair, Color Msg, Color Sky, Color Star, Color Glitter);
 
     static readonly Look Classic = new(Color.FromArgb(10, 10, 12), Color.White, Color.FromArgb(178, 178, 192), Color.FromArgb(42, 42, 48),
         Color.FromArgb(57, 255, 20), Color.FromArgb(0, 229, 255), Color.FromArgb(191, 64, 255), Color.FromArgb(232, 232, 240),
         Color.FromArgb(38, 255, 255, 255), Color.FromArgb(22, 255, 255, 255), Color.FromArgb(215, 215, 224),
-        Color.FromArgb(18, 24, 56), Color.White, Color.FromArgb(230, 232, 255),
-        [Color.FromArgb(255, 79, 154), Gold, Color.FromArgb(57, 255, 20), Color.FromArgb(0, 229, 255), Color.FromArgb(143, 123, 255), Color.FromArgb(255, 120, 80)]);
+        Color.FromArgb(18, 24, 56), Color.White, Color.FromArgb(230, 232, 255));
 
     static readonly Look PinkNight = new(Color.FromArgb(18, 6, 14), Color.White, Color.FromArgb(217, 168, 196), Color.FromArgb(52, 26, 44),
         Color.FromArgb(255, 45, 149), Color.FromArgb(199, 125, 255), Color.FromArgb(255, 179, 138), Color.FromArgb(255, 232, 244),
         Color.FromArgb(70, 255, 45, 149), Color.FromArgb(34, 255, 140, 198), Color.FromArgb(240, 210, 228),
-        Color.FromArgb(90, 16, 60), Color.White, Color.FromArgb(255, 198, 228),
-        [Color.FromArgb(255, 45, 149), Color.FromArgb(255, 156, 207), Color.FromArgb(199, 125, 255), Color.White, Color.FromArgb(255, 179, 138), Color.FromArgb(255, 94, 174)]);
+        Color.FromArgb(90, 16, 60), Color.White, Color.FromArgb(255, 198, 228));
 
     static readonly Look PinkDay = new(Color.FromArgb(255, 246, 250), Color.FromArgb(61, 11, 42), Color.FromArgb(160, 74, 125), Color.FromArgb(246, 214, 230),
         Color.FromArgb(230, 0, 122), Color.FromArgb(155, 61, 255), Color.FromArgb(255, 122, 69), Color.FromArgb(61, 11, 42),
         Color.FromArgb(110, 230, 0, 122), Color.FromArgb(46, 120, 20, 80), Color.FromArgb(90, 30, 70),
-        Color.FromArgb(255, 200, 228), Color.FromArgb(255, 95, 174), Color.FromArgb(255, 140, 198),
-        [Color.FromArgb(230, 0, 122), Color.FromArgb(255, 140, 198), Color.FromArgb(155, 61, 255), Color.FromArgb(255, 95, 174), Color.FromArgb(255, 122, 69), Color.FromArgb(200, 60, 160)]);
+        Color.FromArgb(255, 200, 228), Color.FromArgb(255, 95, 174), Color.FromArgb(255, 140, 198));
 
     // Day: light pill, deep bar colours that read on a light sky. Sky/Star/Glitter are the sun glow and cloud tints.
     static readonly Look Day = new(Color.White, Color.FromArgb(27, 34, 53), Color.FromArgb(75, 84, 104), Color.FromArgb(30, 27, 34, 53),
         Color.FromArgb(22, 163, 74), Color.FromArgb(8, 145, 178), Color.FromArgb(147, 51, 234), Color.FromArgb(27, 34, 53),
         Color.FromArgb(60, 27, 34, 53), Color.FromArgb(26, 27, 34, 53), Color.FromArgb(42, 50, 69),
-        Color.FromArgb(255, 226, 140), Color.White, Color.White,
-        [Color.FromArgb(219, 39, 119), Color.FromArgb(217, 119, 6), Color.FromArgb(22, 163, 74), Color.FromArgb(8, 145, 178), Color.FromArgb(147, 51, 234), Color.FromArgb(234, 88, 12)]);
+        Color.FromArgb(255, 226, 140), Color.White, Color.White);
 
     static Look K = Classic;
     static bool live; // "Live sky": day skies 6 AM – 7 PM, the night look otherwise
@@ -71,6 +68,8 @@ class Island : Form
 
     static bool LightSkin => K.Ink.GetBrightness() > .5f;
     static Color LeaveCol => LightSkin ? Color.FromArgb(219, 39, 119) : LeaveC;
+    // Water reminder: aqua mint, kept apart from today green, week cyan and the blue "target done".
+    internal static Color WaterCol => LightSkin ? Color.FromArgb(13, 148, 136) : Color.FromArgb(94, 255, 208);
     static Color HolidayCol => LightSkin ? Color.FromArgb(217, 119, 6) : HolidayC;
 
     static readonly string Family = FontFamily.Families.Any(f => f.Name == "Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
@@ -101,7 +100,7 @@ class Island : Form
     bool hover, dragged, dragging;
     Point dragFrom;
     string? message;
-    DateTime messageUntil, lapStart, partyUntil, glowStart;
+    DateTime messageUntil, nudgeUntil, lapStart, glowStart, waterStart;
     RectangleF gearRect, weekRect, offRect; // logical, relative to the pill
     bool offHover; // pointer on the days-off icons: show the "Coming up" list
     float alpha = 1; // whole-window fade for show / hide
@@ -190,36 +189,45 @@ class Island : Form
         st = s;
         if (before is { Error: null } && s.Error == null)
         {
-            var (lap, say, party) = Moments(before.S, s.S, LapEvery, s.Daily);
+            var (lap, say) = Moments(before.S, s.S, LapEvery, s.Daily);
             var now = DateTime.Now;
             if (lap) lapStart = now;
-            if (say != null) { message = say; messageUntil = now + SayTime; }
-            if (party && settings.Celebrate) partyUntil = now + SayTime;
+            // An hour mark doesn't cut a break / water reminder short; reaching the target does.
+            if (say != null && (now >= nudgeUntil || s.S.Left == TimeSpan.Zero)) { waterStart = default; message = say; messageUntil = now + SayTime; }
             // Goal glow: when a goal completes, and on each lap once something is complete
             if (Done(s).Count > Done(before).Count || lap && Done(s).Count > 0) glowStart = now;
         }
         Kick();
     }
 
+    // One quiet line in the grown pill (break or water reminder); water adds a drop and its own rim colour.
+    public void Say(string text, bool water)
+    {
+        if (water) waterStart = DateTime.Now;
+        message = text;
+        messageUntil = nudgeUntil = DateTime.Now + NudgeTime;
+        Kick();
+    }
+
     // What changed between two refreshes: a rim lap when worked time crosses a lap mark while running, when the
     // tracker starts or stops, and at the target; a line of text at each whole hour / 15 min left / target reached.
-    public static (bool Lap, string? Say, bool Party) Moments(Status a, Status b, int lapMinutes, TimeSpan daily)
+    public static (bool Lap, string? Say) Moments(Status a, Status b, int lapMinutes, TimeSpan daily)
     {
         var lap = a.Running != b.Running
             || lapMinutes > 0 && b.Running && (int)(b.Worked.TotalMinutes / lapMinutes) > (int)(a.Worked.TotalMinutes / lapMinutes);
         if (a.Left > TimeSpan.Zero && b.Left == TimeSpan.Zero) lap = true;
-        if (a.Left > TimeSpan.Zero && b.Left == TimeSpan.Zero) return (lap, $"{Calc.Hm(daily)} done · you're free to go", true);
-        if (a.Left > Fifteen && b.Left <= Fifteen && b.Left > TimeSpan.Zero) return (lap, $"15 minutes left · finish {b.FinishAt:h:mm tt}", false);
+        if (a.Left > TimeSpan.Zero && b.Left == TimeSpan.Zero) return (lap, $"{Calc.Hm(daily)} done · you're free to go");
+        if (a.Left > Fifteen && b.Left <= Fifteen && b.Left > TimeSpan.Zero) return (lap, $"15 minutes left · finish {b.FinishAt:h:mm tt}");
         if (b.Left > TimeSpan.Zero && (int)b.Worked.TotalHours > (int)a.Worked.TotalHours)
-            return (lap, $"Hour {(int)b.Worked.TotalHours} done · finish {b.FinishAt:h:mm tt}", false);
-        return (lap, null, false);
+            return (lap, $"Hour {(int)b.Worked.TotalHours} done · finish {b.FinishAt:h:mm tt}");
+        return (lap, null);
     }
 
     // ---- animation ----
 
-    bool Saying => message != null && DateTime.Now < messageUntil;
+    internal bool Saying => message != null && DateTime.Now < messageUntil;
+    bool Watering => DateTime.Now - waterStart < LapTime * WaterLaps;
     bool Lapping => DateTime.Now - lapStart < LapTime;
-    bool Party => DateTime.Now < partyUntil;
     bool Glowing => DateTime.Now - glowStart < GlowTime;
 
     // Colours of the goals already met: today, this week, this month (when the monthly bar is on).
@@ -247,6 +255,7 @@ class Island : Form
         if (st == null) return rows;
         rows.Add(("Today", Ratio(st.S.Worked, st.Daily), $"{Calc.Hm(st.S.Worked)} / {Calc.Hm(st.Daily)}", StateColor()));
         if (st.ShowWeek) rows.Add(("Week", Ratio(st.WeekWorked, st.WeekRequired), $"{Calc.Hm(st.WeekWorked)} / {Calc.Hm(st.WeekRequired)}", Cyan));
+        if (st.ShowWeek && st.CatchUp is TimeSpan up) rows.Add(("Catch up", double.NaN, $"{Calc.Hm(up)} today (+{Calc.Hm(up - st.Daily)})", Cyan)); // text only
         if (st.ShowMonth) rows.Add(($"{DateTime.Today:MMMM}", Ratio(st.MonthWorked, st.MonthRequired), $"{Calc.Hm(st.MonthWorked)} / {Calc.Hm(st.MonthRequired)}", Purple));
         return rows;
     }
@@ -298,7 +307,7 @@ class Island : Form
             return;
         }
         Render();
-        if (size == t && alpha == ta && ax == tax && ay == tay && !hover && !Lapping && !Party && !Glowing && !Saying && st?.Warn == null) anim.Stop(); // hover keeps the sky twinkling
+        if (size == t && alpha == ta && ax == tax && ay == tay && !hover && !Lapping && !Watering && !Glowing && !Saying && st?.Warn == null) anim.Stop(); // hover keeps the sky twinkling
     }
 
     // ---- input ----
@@ -412,8 +421,9 @@ class Island : Form
     // Soft halo in the completed goals' colours, swelling in and out over GlowTime.
     void Glow(Graphics g, RectangleF r, float rad)
     {
-        var t = (DateTime.Now - glowStart) / GlowTime;
-        var colors = Done(st);
+        var water = Watering;
+        var t = water ? (DateTime.Now - waterStart) / LapTime % 1 : (DateTime.Now - glowStart) / GlowTime; // one swell per water lap
+        var colors = water ? [WaterCol] : Done(st);
         if (t is < 0 or >= 1 || colors.Count == 0) return;
         var k = Math.Sin(Math.PI * t);
         for (var i = M - 1; i >= 1; i--)
@@ -441,12 +451,7 @@ class Island : Form
         var now = DateTime.Now;
         using (var edge = new Pen(K.Edge, 1)) g.DrawPath(edge, pill);
         var c = StateColor();
-        if (Party)
-        {
-            var rot = (float)(now.TimeOfDay.TotalSeconds * 225 % 360);
-            for (var i = 0; i < K.Party.Length; i++) Arc(g, pill, r, rot + i * 60, 60, K.Party[i], 255, 2.5f);
-        }
-        else if (st!.Warn != null || st.Error != null)
+        if (st!.Warn != null || st.Error != null)
         {
             var a = (int)(90 + 140 * (.5 + .5 * Math.Sin(now.TimeOfDay.TotalSeconds * 4.5)));
             using var p = new Pen(Color.FromArgb(a, c), 2.5f);
@@ -456,6 +461,18 @@ class Island : Form
         {
             using var p = new Pen(Color.FromArgb(150, c), 2);
             g.DrawPath(p, pill);
+        }
+        if (Watering) // two streams chasing each other round the rim
+        {
+            var wt = (now - waterStart) / LapTime;
+            var fade = Math.Min(1, Math.Min(wt, WaterLaps - wt) / .15);
+            for (var side = 0; side < 2; side++)
+            {
+                var front = (float)(-90 + 360 * wt + 180 * side);
+                Arc(g, pill, r, front - 80, 80, WaterCol, (int)(150 * fade), 3);
+                Arc(g, pill, r, front - 30, 30, WaterCol, (int)(255 * fade), 3);
+            }
+            return;
         }
         var lt = (now - lapStart) / LapTime;
         if (lt is >= 0 and < 1)
@@ -545,7 +562,10 @@ class Island : Form
             {
                 var a = (int)Math.Clamp((size.Height - PillH) / (BigH - PillH) * 255, 0, 255);
                 using var b = new SolidBrush(Color.FromArgb(a, K.Msg));
-                g.DrawString(text, Msg, b, new RectangleF(16, vy == 0 ? PillH : size.Height - BigH + 8, w - 32, BigH - PillH - 8), new StringFormat { Trimming = StringTrimming.EllipsisCharacter });
+                var top = vy == 0 ? PillH : size.Height - BigH + 8;
+                var indent = 0;
+                if (Watering && text == message) { WaterDrop(g, new RectangleF(18, top + 1, 12, 16), Color.FromArgb(a, WaterCol)); indent = 18; }
+                g.DrawString(text, Msg, b, new RectangleF(16 + indent, top, w - 32 - indent, BigH - PillH - 8), new StringFormat { Trimming = StringTrimming.EllipsisCharacter });
             }
         }
     }
@@ -583,6 +603,17 @@ class Island : Form
         using var body = Round(new RectangleF(r.X + 1, r.Y + 4, r.Width - 2, r.Height - 5), 2);
         g.DrawPath(p, body);
         g.DrawLines(p, new PointF[] { new(r.X + 4.5f, r.Y + 4), new(r.X + 4.5f, r.Y + 1.5f), new(r.Right - 4.5f, r.Y + 1.5f), new(r.Right - 4.5f, r.Y + 4) });
+    }
+
+    static void WaterDrop(Graphics g, RectangleF r, Color c)
+    {
+        using var p = new GraphicsPath();
+        var (cx, d) = (r.X + r.Width / 2, r.Width);
+        p.AddArc(r.X, r.Bottom - d, d, d, -30, 240); // round belly, then up both sides to the tip
+        p.AddLine(p.GetLastPoint(), new PointF(cx, r.Y));
+        p.CloseFigure();
+        using var b = new SolidBrush(c);
+        g.FillPath(b, p);
     }
 
     static void Sparkle(Graphics g, RectangleF r, Color c)
@@ -805,16 +836,16 @@ class Island : Form
             return new Status(w, left, T(19, 58), TimeSpan.Zero, running);
         }
         var daily = TimeSpan.FromMinutes(510);
-        check(Moments(S(170), S(181), 30, daily) is (true, "Hour 3 done · finish 7:58 PM", false), "island hour + lap");
-        check(Moments(S(200), S(212), 30, daily) is (true, null, false), "island lap only");
-        check(Moments(S(200), S(212), 0, daily) is (false, null, false), "island lap off");
-        check(Moments(S(200, running: false), S(212, running: false), 30, daily) is (false, null, false), "island no lap while stopped");
+        check(Moments(S(170), S(181), 30, daily) is (true, "Hour 3 done · finish 7:58 PM"), "island hour + lap");
+        check(Moments(S(200), S(212), 30, daily) is (true, null), "island lap only");
+        check(Moments(S(200), S(212), 0, daily) is (false, null), "island lap off");
+        check(Moments(S(200, running: false), S(212, running: false), 30, daily) is (false, null), "island no lap while stopped");
         check(Moments(S(200), S(200, running: false), 30, daily).Lap && Moments(S(200, running: false), S(200), 30, daily).Lap, "island lap on tracker off / on");
-        check(Moments(S(201), S(206), 5, daily) is (true, null, false), "island 5 min lap");
+        check(Moments(S(201), S(206), 5, daily) is (true, null), "island 5 min lap");
         check(Moments(S(490), S(496), 30, daily).Say == "15 minutes left · finish 7:58 PM", "island 15 left");
-        check(Moments(S(505), S(512), 30, daily) is (true, "8:30 done · you're free to go", true), "island done laps");
-        check(Moments(S(512), S(520), 30, daily) is (_, null, false), "island done once");
-        check(Moments(S(400), S(5), 30, daily) is (false, null, false), "island new day quiet");
+        check(Moments(S(505), S(512), 30, daily) is (true, "8:30 done · you're free to go"), "island done laps");
+        check(Moments(S(512), S(520), 30, daily) is (_, null), "island done once");
+        check(Moments(S(400), S(5), 30, daily) is (false, null), "island new day quiet");
         IslandState G(int day, int week, int month, bool showMonth = true) =>
             new(S(day), daily, TimeSpan.FromMinutes(week), TimeSpan.FromMinutes(2550), TimeSpan.FromMinutes(month), TimeSpan.FromMinutes(9480),
                 true, showMonth, 0, TimeSpan.Zero, null, null);

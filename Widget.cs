@@ -53,7 +53,11 @@ class Widget : Form
     static readonly TimeSpan LeaveEvery = TimeSpan.FromHours(6);
     DateTime leaveAt;
     bool leaveBusy;
-    string? warn, error;
+    string? warn, error, nudge; // nudge = break or water reminder
+    DateTime nudgeUntil;
+    bool nudgeWater;
+    readonly BreakClock breaks = new();
+    readonly WaterClock water = new();
     bool idleWarned, wasRunning, warned, doneAlerted, expanded, dragged, settingsOpen;
     DateTime alertDay;
     int idleMin; // whole idle minutes the last Refresh_ subtracted from the running log
@@ -63,19 +67,10 @@ class Widget : Form
     WeekForm? week;
     readonly Island island;
     bool IslandLook => settings.Look != "Classic";
-    // Confetti when the daily target is reached. seenUnder = this run saw the day still short, so a launch
-    // after the target was already met doesn't celebrate.
-    record struct Bit(float X, float Y, float Vx, float Vy, float Spin, Color C);
-    readonly List<Bit> bits = new();
-    readonly System.Windows.Forms.Timer confettiTimer = new() { Interval = 30 };
-    DateTime confettiUntil;
-    bool seenUnder;
-
     public Widget()
     {
         Theme.Apply(settings.Theme);
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += (_, _) => { if (IsHandleCreated) BeginInvoke(ApplyTheme); }; // Windows theme switched
-        confettiTimer.Tick += (_, _) => StepConfetti();
         FormBorderStyle = FormBorderStyle.None;
         TopMost = true;
         ShowInTaskbar = false;
@@ -203,7 +198,7 @@ class Widget : Form
         if (last == null) return;
         var today = DateTime.Today;
         island.Update(new IslandState(last, settings.Daily(today), weekWorked, WeekRequired(), monthWorked, settings.MonthlyFor(today),
-            settings.ShowWeeklyBar, settings.ShowMonthlyBar, settings.FlexiInMonth(today), manualToday, warn, error, DaysOff.Upcoming(settings, today, 4)));
+            settings.ShowWeeklyBar, settings.ShowMonthlyBar, settings.FlexiInMonth(today), manualToday, warn, error, DaysOff.Upcoming(settings, today, 4), CatchUp()));
     }
 
     void ToggleVisible()
@@ -292,18 +287,25 @@ class Widget : Form
         PushIsland();
     }
 
+    // What today must reach to finish the week on time; null when on track or once today got there.
+    TimeSpan? CatchUp() =>
+        last != null && Calc.CatchUp(WeekRequired(), weekWorked - last.Worked, DateTime.Today, settings.Daily) is TimeSpan t && last.Worked < t ? t : null;
+
     TimeSpan WeekRequired() => settings.WeeklyFor(Calc.Monday(DateTime.Now));
 
-    // Own leave from the portal's My Leaves. Kept in settings so targets hold when offline; a failed call keeps the old copy.
+    // Own leave and company holidays from the portal. Kept in settings so targets hold when offline; a failed call keeps the old copy.
     async Task FetchLeaveAsync(DateTime today)
     {
         leaveBusy = true;
         leaveAt = DateTime.Now;
         try
         {
-            if (await DaysOff.FetchLeaveAsync(today) is { } leave && !leave.SequenceEqual(settings.Leave))
+            var leave = await DaysOff.FetchLeaveAsync(today) ?? settings.Leave;
+            var holidays = await DaysOff.FetchHolidaysAsync() is { } h ? DaysOff.MergePortal(settings.Holidays, h, today) : settings.Holidays;
+            if (!leave.SequenceEqual(settings.Leave) || !holidays.OrderBy(kv => kv.Key).SequenceEqual(settings.Holidays.OrderBy(kv => kv.Key)))
             {
                 settings.Leave = leave;
+                settings.Holidays = holidays;
                 settings.Save();
                 Refresh_();
             }
@@ -409,25 +411,44 @@ class Widget : Form
         else if (idle < warnAt) idleWarned = false;
         if (w != warn) { warn = w; Invalidate(); PushIsland(); }
 
+        if (breaks.Tick(now, running, idle, settings.BreakMinutes, NotNow) is int straight)
+        {
+            var both = water.JoinBreak();
+            Nudge($"{straight} min straight. Take 5" + (both ? ", sip some water?" : "?"), both);
+        }
+        else if (water.Tick(now, running, idle, settings.WaterReminder, () => nudge != null || NotNow())) Nudge("Time for some water", true);
+        else if (nudge != null && now >= nudgeUntil) { nudge = null; Invalidate(); }
+
         // Safety net: collapse if the mouse left while a menu was open.
-        if (expanded && !menu.Visible && !Bounds.Contains(Cursor.Position) && bits.Count == 0) SetExpanded(false);
+        if (expanded && !menu.Visible && !Bounds.Contains(Cursor.Position)) SetExpanded(false);
         island.CheckHover();
     }
 
+    void Nudge(string text, bool isWater)
+    {
+        (nudge, nudgeWater, nudgeUntil) = (text, isWater, DateTime.Now.AddSeconds(10));
+        if (IslandLook) island.Say(text, isWater);
+        Invalidate();
+    }
+
+    // No break or water reminder in the last 15 minutes before the daily target, or over a full-screen app, game or presentation.
+    bool NotNow() =>
+        IslandLook && island.Saying // let an "Hour 3 done" line finish first
+        || last is { } s && s.Left > TimeSpan.Zero && s.Left <= TimeSpan.FromMinutes(15)
+        || SHQueryUserNotificationState(out var state) == 0 && state is >= 1 and <= 4;
+
     void Alerts(Status s, DateTime now)
     {
-        if (alertDay != now.Date) { alertDay = now.Date; warned = doneAlerted = seenUnder = false; }
+        if (alertDay != now.Date) { alertDay = now.Date; warned = doneAlerted = false; }
         if (s.Worked == TimeSpan.Zero) return;
         if (!warned && s.Left > TimeSpan.Zero && s.Left <= TimeSpan.FromMinutes(15))
         {
             warned = true;
             if (!IslandLook) tray.ShowBalloonTip(10_000, "15 minutes left", $"Your {Calc.Hm(settings.Daily(DateTime.Today))} completes at {s.FinishAt:h:mm tt}", ToolTipIcon.Info);
         }
-        if (s.Left > TimeSpan.Zero) seenUnder = true;
         if (!doneAlerted && s.Left == TimeSpan.Zero)
         {
             doneAlerted = warned = true;
-            if (settings.Celebrate && seenUnder && !IslandLook) StartConfetti(); // the island has its own moment
             if (!IslandLook) tray.ShowBalloonTip(10_000, $"{Calc.Hm(settings.Daily(DateTime.Today))} hours complete ✔", $"Worked {Calc.Hm(s.Worked)} · Idle {Calc.Hm(s.Idle)}", ToolTipIcon.Info);
         }
     }
@@ -530,46 +551,6 @@ class Widget : Form
         var color = warn != null ? Red : last.Left == TimeSpan.Zero ? Blue : last.Running ? Green : Orange;
         if (expanded) PaintCard(g, last, color);
         else PaintPill(g, last, color);
-        foreach (var b in bits)
-        {
-            using var br = new SolidBrush(b.C);
-            var st = g.Save();
-            g.TranslateTransform(b.X, b.Y);
-            g.RotateTransform(b.Spin);
-            g.FillRectangle(br, -3, -1.5f, 6, 3);
-            g.Restore(st);
-        }
-    }
-
-    // ---- confetti ----
-
-    void StartConfetti()
-    {
-        Visible = true;
-        SetExpanded(true); // the card gives the burst room; it collapses again once the mouse isn't on it
-        var rnd = new Random();
-        Color[] colors = [Green, Blue, Accent, Purple, Orange, Color.Gold];
-        bits.Clear();
-        for (var i = 0; i < 90; i++)
-            bits.Add(new Bit(W / 2f + rnd.Next(-40, 40), Height - 10, rnd.Next(-90, 90) / 10f, -rnd.Next(60, 140) / 10f, rnd.Next(360), colors[rnd.Next(colors.Length)]));
-        confettiUntil = DateTime.Now.AddSeconds(3);
-        confettiTimer.Start();
-    }
-
-    void StepConfetti()
-    {
-        for (var i = 0; i < bits.Count; i++)
-        {
-            var b = bits[i];
-            bits[i] = b with { X = b.X + b.Vx, Y = b.Y + b.Vy, Vx = b.Vx * 0.98f, Vy = b.Vy + 0.45f, Spin = b.Spin + b.Vx * 4 };
-        }
-        if (DateTime.Now > confettiUntil || bits.TrueForAll(b => b.Y > Height + 10))
-        {
-            bits.Clear();
-            confettiTimer.Stop();
-            if (!Bounds.Contains(Cursor.Position)) SetExpanded(false);
-        }
-        Invalidate();
     }
 
     void PaintPill(Graphics g, Status s, Color c)
@@ -577,6 +558,7 @@ class Widget : Form
         Dot(g, P + 2, PillH / 2, 5, c);
         var x = P + 14;
         if (warn != null) { Draw(g, warn, Bold, Red, x, 0, PillH); return; }
+        if (nudge != null) { Draw(g, nudge, Bold, nudgeWater ? Island.WaterCol : Fg, x, 0, PillH); return; }
         x = Draw(g, Calc.Hm(s.Worked), Bold, Fg, x, 0, PillH) + 8;
         Bar(g, new Rectangle(x, PillH / 2 - 3, 64, 6), Ratio(s.Worked, settings.Daily(DateTime.Today)), c);
         x += 64 + 9;
@@ -618,7 +600,7 @@ class Widget : Form
             Bar(g, new Rectangle(P, y + 22, W - 2 * P, 6), Ratio(worked, required), bar);
             y += WeekRowH;
         }
-        if (settings.ShowWeeklyBar) GoalRow("This week", weekWorked, WeekRequired(), Accent);
+        if (settings.ShowWeeklyBar) GoalRow("This week", weekWorked, WeekRequired(), Accent, CatchUp() is TimeSpan up ? $"needs {Calc.Hm(up)} today" : null);
         if (settings.ShowMonthlyBar)
         {
             var monthly = settings.MonthlyFor(DateTime.Today);
@@ -693,6 +675,7 @@ class Widget : Form
     [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+    [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state); // 1 locked, 2 full screen, 3 game, 4 presenting
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 
     // Same Windows value the tracker uses to decide you're idle.

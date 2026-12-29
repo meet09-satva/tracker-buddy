@@ -13,17 +13,18 @@ class Settings
     public int Hotkey { get; set; } = (int)(Keys.Control | Keys.Alt | Keys.B);
     public bool IdleWarning { get; set; } = true;
     public bool OffAlert { get; set; } = true;
+    public int BreakMinutes { get; set; } = 90; // suggest a break after this much non-stop work; 0 = off
+    public bool WaterReminder { get; set; } = false; // a sip of water every 30 tracked minutes
     public bool MergeManual { get; set; } = false; // pull portal manual logs via the tracker's token
     public bool ShowWeeklyBar { get; set; } = true; // card row; week view (calendar icon) always available regardless
     public int MonthlyMinutes { get; set; } = 160 * 60;
     public bool ShowMonthlyBar { get; set; } = false; // dedicated projects have a monthly goal; service projects don't
     public Dictionary<string, int> Flexi { get; set; } = new(); // "yyyy-MM-dd" → flexi leave minutes taken that day
-    public bool Celebrate { get; set; } = true; // confetti when the daily target is reached
     public string Theme { get; set; } = "System"; // System / Light / Dark / Pink
     public string Look { get; set; } = "Island"; // Island (top-centre pill) / Classic (corner pill + card)
     public string IslandSlot { get; set; } = "0.5,0"; // where the island snaps: x 0/0.5/1 (left/centre/right), y 0/1 (top/bottom)
-    public Dictionary<string, string> Holidays { get; set; } = new(); // "yyyy-MM-dd" → festival name, pasted in Settings
-    public bool ReadLeave { get; set; } = true; // read own leave from the portal's My Leaves
+    public Dictionary<string, string> Holidays { get; set; } = new(); // "yyyy-MM-dd" → festival name, last good copy from the portal
+    public bool ReadLeave { get; set; } = true; // read own leave and the company holidays from the portal
     public List<Leave> Leave { get; set; } = new(); // last good copy from the portal, so targets hold offline
 
     public const int FlexiMax = 120; // company rule: 2:00 of flexi leave per month

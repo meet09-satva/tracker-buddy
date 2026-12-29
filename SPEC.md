@@ -22,6 +22,10 @@ Companion widget for Satva Time Tracker 2.7. Read-only: never writes to the trac
 - **Left** = max(0, daily − Worked). **Finish at** = now + Left (keeps moving while stopped).
 - **Idle** = (now − first start today) − Worked, i.e. every gap when the tracker was off.
 - **Week** = Σ history rows Mon–Sun vs. this week's required hours (daily target stays fixed).
+- **Catch up** = (week required − worked before today) shared over today..Friday by each day's own target, so holidays
+  and full leave get nothing and half days half. Shown only when today needs ≥ 5 min extra and ≤ 16 h.
+- **Company holidays**: the "Upcoming Holidays" table on OM's employee dashboard, read with leave (launch, every 6 h,
+  Refresh). Days already reached are kept, days ahead follow OM; an empty list changes nothing.
 - **Alerts**: Windows notification once at Left ≤ 15 min, once at Left = 0.
 
 ## Live checks (every 5 s)
@@ -29,6 +33,12 @@ Companion widget for Satva Time Tracker 2.7. Read-only: never writes to the trac
   turns red "⚠ No input m:ss · stops in ~m:ss". Warn point = 8 min; the tracker's idle limit is hard-coded
   to 10 min (`GetIdleTime() > 600000`) and the whole idle stretch is removed from the log.
 - **Tracker off**: not running, input within 30 s, today's target not met → sound + notification; repeats every 10 min.
+- **Break reminder** (`BreakClock`, Settings: Off / 60 / 90 / 120 min, default 90): one quiet line, once more after
+  30 min, then silent until a break. Break = 5 min without input, tracker off 5 min, or PC asleep. Waits while a
+  full-screen app is open and in the last 15 min before the daily target. It never touches the tracker.
+- **Water reminder** (`WaterClock`, every 30 min of tracked time, Settings switch, default off): the pill opens with a
+  drop, two aqua streams run round the rim. 30 min with the tracker off or PC asleep restarts the count. Same quiet
+  rules as the break reminder; if both are due within 10 min, one message covers both.
 
 ## Weekly view
 - `history.csv` (`date,first_start,last_stop,worked_min,idle_min`), upserted every refresh from the last 7 days in

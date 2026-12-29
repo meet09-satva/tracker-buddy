@@ -80,6 +80,19 @@ static class Calc
         return left > TimeSpan.Zero ? left / days : TimeSpan.Zero;
     }
 
+    // Behind on the week: what today must reach so the week still completes by Friday. The hours left this morning are
+    // shared over the remaining weekdays by each day's own target, so holidays and leave get none and half days half.
+    // Null = on track (under 5 min extra), nothing planned today, or more than 16 h, which nobody can catch up.
+    public static TimeSpan? CatchUp(TimeSpan required, TimeSpan workedBeforeToday, DateTime today, Func<DateTime, TimeSpan> target)
+    {
+        var plan = Enumerable.Range(0, 7).Select(i => today.Date.AddDays(i))
+            .TakeWhile(d => d < Monday(today).AddDays(5)).Aggregate(TimeSpan.Zero, (sum, d) => sum + target(d));
+        var mine = target(today);
+        if (plan <= TimeSpan.Zero || mine <= TimeSpan.Zero) return null;
+        var need = (required - workedBeforeToday) * (mine / plan);
+        return need >= mine + TimeSpan.FromMinutes(5) && need <= TimeSpan.FromHours(16) ? need : null;
+    }
+
     public static DateTime Monday(DateTime d) => d.Date.AddDays(-(((int)d.DayOfWeek + 6) % 7));
 
     public static TimeSpan WeekWorked(IEnumerable<Day> days, DateTime monday) =>
@@ -219,6 +232,23 @@ static class Calc
         Check(off.WeeklyFor(dec7) == Min(2040) && off.WeeklyFor(dec7.AddDays(14)) == Min(2550 - 510 - 240), "week cut by days off");
         Check(off.MonthlyFor(dec7) == Min(9600 - 510 - 510 - 240), "month cut by days off");
         Check(NeedPerDay(Min(600), TimeSpan.Zero, new DateTime(2026, 12, 21), off.Off) == Min(75), "need per day skips days off"); // 21–31 Dec: 9 weekdays minus the 25th
+
+        // Week catch-up. Mon 21 Dec 2026: Thu 24 = half-day leave, Fri 25 = Christmas, so the week is 30:00
+        TimeSpan? Up(Settings x, DateTime d, int before) => CatchUp(x.WeeklyFor(Monday(d)), Min(before), d, x.Daily) is TimeSpan u ? Min((int)u.TotalMinutes) : null;
+        var (tue, wed) = (new DateTime(2026, 12, 22), new DateTime(2026, 12, 23));
+        Check(Up(off, tue, 510) == null, "catch-up: on track");
+        Check(Up(off, tue, 381) == Min(561), "catch-up: 2:09 behind over Tue 8:30, Wed 8:30, Thu 4:30 = 9:21 today");
+        Check(Up(off, wed, 900) == Min(588), "catch-up: 2:00 behind, holiday gets no share"); // 900 left × 510 / 780
+        Check(Up(off, new DateTime(2026, 12, 24), 1500) == Min(300), "catch-up: half day takes the rest"); // 1800 − 1500
+        Check(Up(off, new DateTime(2026, 12, 25), 1500) == null && Up(off, new DateTime(2026, 12, 26), 0) == null, "catch-up: none on a day off or weekend");
+        var plain = new Settings();
+        Check(Up(plain, new DateTime(2026, 12, 17), 3 * 480) == Min(555), "catch-up: 1:30 behind on Thursday = 9:15 today");
+        Check(Up(plain, new DateTime(2026, 12, 18), 4 * 510 - 4) == null && Up(plain, new DateTime(2026, 12, 18), 0) == null, "catch-up: 4 min or impossible stays quiet");
+        plain.SetFlexi(new DateTime(2026, 12, 18), 60);
+        Check(Up(plain, new DateTime(2026, 12, 18), 4 * 510) == null, "catch-up: flexi leave is not a debt");
+
+        BreakClock.SelfTest(Check);
+        WaterClock.SelfTest(Check);
         DaysOff.SelfTest(Check);
 
         ManualLogs.SelfTest();

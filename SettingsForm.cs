@@ -38,6 +38,7 @@ class SettingsForm : Form
         static string Hm(int m) => m % 60 == 0 ? $"{m / 60} h" : $"{m / 60} h {m % 60:00} m";
         var daily = new Stepper(s.DailyMinutes, 5, 60, 16 * 60, Hm, sc);
         var week = new Stepper((int)s.WeeklyFor(monday).TotalMinutes, 15, 60, 99 * 60, Hm, sc);
+        var weekShown = week.Value; // after the stepper's own 1–99 h limit
         var def = new Stepper(s.WeeklyMinutes, 15, 60, 99 * 60, Hm, sc);
         var month = new Stepper(s.MonthlyMinutes, 60, 60, 744 * 60, Hm, sc);
         var monthOn = new Toggle(s.ShowMonthlyBar, sc);
@@ -50,13 +51,12 @@ class SettingsForm : Form
         var theme = new Segmented(["System", "Light", "Dark", "Pink", "Live"], s.Theme, sc);
         var idle = new Toggle(s.IdleWarning, sc);
         var off = new Toggle(s.OffAlert, sc);
-        var celebrate = new Toggle(s.Celebrate, sc);
+        var breaks = new Segmented(["Off", "60", "90", "120"], s.BreakMinutes > 0 ? $"{s.BreakMinutes}" : "Off", sc, 48);
+        var water = new Toggle(s.WaterReminder, sc);
         var weekBar = new Toggle(s.ShowWeeklyBar, sc);
         var manual = new Toggle(s.MergeManual, sc);
         var readLeave = new Toggle(s.ReadLeave, sc);
-        var holidays = new Dictionary<string, string>(s.Holidays);
-        var editHolidays = new Btn("Edit list", primary: false, sc) { BackColor = P.Card };
-        string HolidayCaption() => holidays.Count == 0 ? "None yet · paste the year's list" : $"{holidays.Count} saved · pink and yellow icons on hover";
+        var ahead = s.Holidays.Keys.Count(k => string.CompareOrdinal(k, Settings.Key(DateTime.Today)) >= 0);
         var keys = new KeyCaps(hotkey, sc);
         keys.Changed += k => hotkey = k;
 
@@ -67,25 +67,20 @@ class SettingsForm : Form
                      Row(cw, "This week", $"From {monday:ddd, MMM d}", Pair(reset, week)),
                      Row(cw, "Default week", null, def),
                      Row(cw, "Monthly goal", "Switch shows the bar", Pair(month, monthOn))),
-            Section("Look"),
-            Card(cw, Tiles(cw, island, classic), Row(cw, "Theme", null, theme)));
-        var right = Column(cw,
             Section("Alerts"),
             Card(cw, Row(cw, "Idle warning", "2 minutes before the tracker stops", idle),
                      Row(cw, "Tracker is off", "When you're working but it isn't running", off),
-                     Row(cw, "Celebrate at your target", "Rainbow rim, glow or confetti", celebrate)),
+                     Row(cw, "Break reminder", "Minutes of non-stop work", breaks),
+                     Row(cw, "Water reminder", "A few sips every 30 minutes", water)));
+        var right = Column(cw,
+            Section("Look"),
+            Card(cw, Tiles(cw, island, classic), Row(cw, "Theme", null, theme)),
             Section("More"),
             Card(cw, Row(cw, "Weekly bar", "Calendar icon always opens the week view", weekBar),
                      Row(cw, "Portal manual logs", "Adds time you entered on the portal", manual),
                      Row(cw, "Show / hide shortcut", "Click, then press new keys", keys)),
             Section("Days off"),
-            Card(cw, Row(cw, "Festival holidays", HolidayCaption(), editHolidays),
-                     Row(cw, "My leave from the portal", "Lowers targets on leave days", readLeave)));
-        editHolidays.Click += (_, _) =>
-        {
-            if (HolidayDialog(holidays) is { } h) holidays = h;
-            if (editHolidays.Parent is RowPanel row) row.CaptionText = HolidayCaption();
-        };
+            Card(cw, Row(cw, "Leave and holidays from OM", $"Lowers targets on days off · holidays ahead: {ahead}", readLeave)));
 
         var pad = S(20);
         var header = new Header(sc) { Location = new Point(pad, S(10)), Size = new Size(cw * 2 + S(16), S(56)) };
@@ -107,17 +102,19 @@ class SettingsForm : Form
             s.WeeklyMinutes = def.Value;
             s.DailyMinutes = daily.Value;
             s.MonthlyMinutes = month.Value;
-            if (week.Value == s.WeeklyMinutes) s.WeekOverrides.Remove(Settings.Key(monday));
+            // Untouched week: write no override, or a leave added later would no longer lower this week.
+            if (week.Value == weekShown) { }
+            else if (week.Value == s.WeeklyMinutes) s.WeekOverrides.Remove(Settings.Key(monday));
             else s.WeekOverrides[Settings.Key(monday)] = week.Value;
             s.Hotkey = (int)hotkey;
             s.IdleWarning = idle.Checked;
             s.OffAlert = off.Checked;
+            s.BreakMinutes = int.TryParse(breaks.Selected, out var bm) ? bm : 0;
+            s.WaterReminder = water.Checked;
             s.MergeManual = manual.Checked;
             s.ReadLeave = readLeave.Checked;
-            s.Holidays = holidays;
             s.ShowWeeklyBar = weekBar.Checked;
             s.ShowMonthlyBar = monthOn.Checked;
-            s.Celebrate = celebrate.Checked;
             s.Theme = theme.Selected;
             s.Look = classic.Selected ? "Classic" : "Island";
             DialogResult = DialogResult.OK;
@@ -127,37 +124,6 @@ class SettingsForm : Form
     }
 
     protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.TitleBar(this); }
-
-    // Paste the company holiday list: one holiday per line, the date anywhere in it. Null = cancelled.
-    Dictionary<string, string>? HolidayDialog(Dictionary<string, string> current)
-    {
-        using var f = new Form
-        {
-            Text = "Festival holidays", Icon = Widget.AppIcon, FormBorderStyle = FormBorderStyle.FixedSingle, MaximizeBox = false, MinimizeBox = false,
-            StartPosition = FormStartPosition.CenterParent, AutoScaleMode = AutoScaleMode.None, BackColor = P.Window, ForeColor = P.Fg, Font = Body, TopMost = true,
-        };
-        f.HandleCreated += (_, _) => Theme.TitleBar(f);
-        var pad = S(16);
-        var hint = new Label { Text = "One per line, date anywhere: \"25 Dec 2026 Christmas\" or \"Diwali - 08/11/2026\".", AutoSize = false, Font = Caption, ForeColor = P.Sub, Bounds = new Rectangle(pad, pad, S(420), S(36)) };
-        var box = new TextBox
-        {
-            Multiline = true, ScrollBars = ScrollBars.Vertical, AcceptsReturn = true, Font = new Font(Text1, 10f), BorderStyle = BorderStyle.FixedSingle,
-            BackColor = FieldBg, ForeColor = P.Fg, Bounds = new Rectangle(pad, hint.Bottom + S(6), S(420), S(300)), Text = DaysOff.FormatHolidays(current),
-        };
-        var count = new Label { AutoSize = true, Font = Caption, ForeColor = P.Sub, Location = new Point(pad, box.Bottom + S(10)) };
-        void Count() => count.Text = $"{DaysOff.ParseHolidays(box.Text).Count} holidays found";
-        box.TextChanged += (_, _) => Count();
-        Count();
-        var ok = new Btn("Save", primary: true, sc);
-        var no = new Btn("Cancel", primary: false, sc);
-        ok.Location = new Point(box.Right - ok.Width, box.Bottom + S(10));
-        no.Location = new Point(ok.Left - S(10) - no.Width, ok.Top);
-        ok.Click += (_, _) => f.DialogResult = DialogResult.OK;
-        no.Click += (_, _) => f.DialogResult = DialogResult.Cancel;
-        f.Controls.AddRange([hint, box, count, ok, no]);
-        f.ClientSize = new Size(box.Right + pad, ok.Bottom + pad);
-        return f.ShowDialog(this) == DialogResult.OK ? DaysOff.ParseHolidays(box.Text) : null;
-    }
 
     // Enter saves, Esc cancels (the custom buttons aren't IButtonControl); the shortcut box keeps keys while it listens.
     protected override bool ProcessDialogKey(Keys keyData)
@@ -435,11 +401,11 @@ class SettingsForm : Form
         readonly string[] items;
         public string Selected { get; private set; }
         public event Action<string>? Changed;
-        public Segmented(string[] items, string selected, float sc) : base(sc)
+        public Segmented(string[] items, string selected, float sc, int each = 72) : base(sc)
         {
             this.items = items;
             Selected = items.Contains(selected) ? selected : items[0];
-            Size = new Size(S(72) * items.Length + S(6), S(32));
+            Size = new Size(S(each) * items.Length + S(6), S(32));
             Cursor = Cursors.Hand;
         }
         RectangleF Seg(int i) { var w = (Width - S(6)) / (float)items.Length; return new(S(3) + i * w, S(3), w, Height - S(6)); }
