@@ -114,7 +114,7 @@ static partial class DaysOff
         return list;
     }
 
-    // Approved flexi leave: "yyyy-MM-dd" → minutes. The portal shows it as 0 days; the hours are only in the reason it
+    // Applied or approved flexi leave (like other leave, it counts before approval): "yyyy-MM-dd" → minutes. The portal shows it as 0 days; the hours are only in the reason it
     // writes: "I want flexy leave on 29 December 2026 From 18:00 To 20:00 ...". Unreadable hours are skipped.
     public static Dictionary<string, int> ParseFlexi(string html)
     {
@@ -126,7 +126,7 @@ static partial class DaysOff
             if (!dates.Success || !TryDay(dates.Groups[1].Value, out var day)) continue;
             if (TryDay(dates.Groups[2].Value, out var to) && to != day) continue;
             var cells = CellRx().Matches(r).Select(m => WebUtility.HtmlDecode(TagRx().Replace(m.Groups[1].Value, " "))).ToList();
-            if (cells.Count < 6 || !cells[3].Contains("flex", StringComparison.OrdinalIgnoreCase) || StatusRx().Match(r).Groups[1].Value != "Approved") continue;
+            if (cells.Count < 6 || !cells[3].Contains("flex", StringComparison.OrdinalIgnoreCase) || StatusRx().Match(r).Groups[1].Value is not ("Approved" or "Applied")) continue;
             var hours = HoursRx().Match(cells[2]);
             if (!TimeOnly.TryParse(hours.Groups[1].Value, CultureInfo.InvariantCulture, out var a)
                 || !TimeOnly.TryParse(hours.Groups[2].Value, CultureInfo.InvariantCulture, out var b) || b <= a) continue;
@@ -209,7 +209,8 @@ static partial class DaysOff
         check(ParseFlexi(Flex("19/11/2026", "I want flexy leave on 19 November 2026 From 18:00 To 19:00", to: "")) is { Count: 1 } nov && nov["2026-11-19"] == 60, "portal flexi without an end date");
         foreach (var bad in new[] { "", "personal", "From 20:00 To 18:00", "From 18:00 To 18:00", "From 25:00 To 26:00", "From 18:00" })
             check(ParseFlexi(Flex("29/12/2026", bad)).Count == 0, "portal flexi unreadable: " + bad);
-        check(ParseFlexi(Flex("29/12/2026", Six, "Applied") + Flex("29/12/2026", Six, "Canceled") + Flex("28/12/2026", Six, to: "29/12/2026 00:00:00") + Row("PL")).Count == 0, "only approved one-day flexi counts");
+        check(ParseFlexi(Flex("29/12/2026", Six, "Canceled") + Flex("29/12/2026", Six, "Rejected") + Flex("28/12/2026", Six, to: "29/12/2026 00:00:00") + Row("PL")).Count == 0, "cancelled, rejected and multi-day flexi never counts");
+        check(new Settings { PortalFlexi = ParseFlexi(Flex("29/12/2026", Six, "Applied")) }.Daily(dec29) == TimeSpan.FromHours(6.5), "applied flexi counts before approval");
         fx.Flexi[Settings.Key(dec29)] = 60; fx.Flexi["2026-12-10"] = 60;
         check(fx.FlexiOn(dec29) == 120 && fx.FlexiInMonth(dec29) == 120 && fx.FlexiOn(new DateTime(2026, 12, 10)) == 0, "portal flexi wins, never adds up past 2:00");
         check(!fx.SetFlexi(dec29, 30) && !fx.SetFlexi(dec29, 0) && fx.FlexiAvailable(new DateTime(2026, 12, 30)) == 0, "portal flexi can't be edited by hand");
