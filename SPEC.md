@@ -28,6 +28,8 @@ Companion widget for Satva Time Tracker 2.7. Read-only: never writes to the trac
   and full leave get nothing and half days half. Shown only when today needs ≥ 5 min extra and ≤ 16 h.
 - **Company holidays**: the "Upcoming Holidays" table on OM's employee dashboard, read with leave (launch, every 6 h,
   Refresh). Days already reached are kept, days ahead follow OM; an empty list changes nothing.
+- **Weekends** have no daily target (0:00), so no alerts; a Saturday marked as a half day does.
+- **Portal manual logs**: a failed read keeps the last good rows until the next one works.
 - **Alerts**: Windows notification once at Left ≤ 15 min, once at Left = 0.
 
 ## Live checks (every 5 s)

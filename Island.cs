@@ -215,8 +215,8 @@ class Island : Form
     {
         var lap = a.Running != b.Running
             || lapMinutes > 0 && b.Running && (int)(b.Worked.TotalMinutes / lapMinutes) > (int)(a.Worked.TotalMinutes / lapMinutes);
-        if (a.Left > TimeSpan.Zero && b.Left == TimeSpan.Zero) lap = true;
-        if (a.Left > TimeSpan.Zero && b.Left == TimeSpan.Zero) return (lap, $"{Calc.Hm(daily)} done · you're free to go");
+        var done = daily > TimeSpan.Zero && a.Left > TimeSpan.Zero && b.Left == TimeSpan.Zero; // no target today (Friday → Saturday) is not "done"
+        if (done) return (true, $"{Calc.Hm(daily)} done · you're free to go");
         if (a.Left > Fifteen && b.Left <= Fifteen && b.Left > TimeSpan.Zero) return (lap, $"15 minutes left · finish {b.FinishAt:h:mm tt}");
         if (b.Left > TimeSpan.Zero && (int)b.Worked.TotalHours > (int)a.Worked.TotalHours)
             return (lap, $"Hour {(int)b.Worked.TotalHours} done · finish {b.FinishAt:h:mm tt}");
@@ -845,6 +845,7 @@ class Island : Form
         check(Moments(S(490), S(496), 30, daily).Say == "15 minutes left · finish 7:58 PM", "island 15 left");
         check(Moments(S(505), S(512), 30, daily) is (true, "8:30 done · you're free to go"), "island done laps");
         check(Moments(S(512), S(520), 30, daily) is (_, null), "island done once");
+        check(Moments(S(400), S(0) with { Left = TimeSpan.Zero }, 30, TimeSpan.Zero) is (false, null), "island quiet when Friday turns into Saturday");
         check(Moments(S(400), S(5), 30, daily) is (false, null), "island new day quiet");
         IslandState G(int day, int week, int month, bool showMonth = true) =>
             new(S(day), daily, TimeSpan.FromMinutes(week), TimeSpan.FromMinutes(2550), TimeSpan.FromMinutes(month), TimeSpan.FromMinutes(9480),

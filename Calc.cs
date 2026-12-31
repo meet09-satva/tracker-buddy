@@ -228,7 +228,15 @@ static class Calc
         off.Leave.Add(new Leave(new DateTime(2026, 12, 24), new DateTime(2026, 12, 24), .5, "PL", true));
         var dec7 = new DateTime(2026, 12, 7);
         Check(off.Daily(new DateTime(2026, 12, 25)) == TimeSpan.Zero && off.Daily(new DateTime(2026, 12, 11)) == TimeSpan.Zero, "day off zero");
-        Check(off.Daily(new DateTime(2026, 12, 24)) == Min(270) && off.Daily(new DateTime(2026, 12, 26)) == Min(510), "half leave; weekend holiday ignored");
+        Check(off.Daily(new DateTime(2026, 12, 24)) == Min(270) && off.Daily(new DateTime(2026, 12, 26)) == TimeSpan.Zero, "half leave; weekend holiday");
+
+        // Weekends have no target and never change the week; a Saturday marked as a half day has one
+        var we = new Settings();
+        var (sat, sun) = (new DateTime(2027, 1, 2), new DateTime(2027, 1, 3));
+        Check(we.Off(sat) && we.Off(sun) && !we.Off(sat.AddDays(-1)) && !we.Off(sun.AddDays(1)), "weekend has no target");
+        Check(we.WeeklyFor(new DateTime(2026, 12, 28)) == Min(2550) && we.MonthlyFor(sat) == Min(21 * 510), "weekend leaves week and month alone");
+        Check(Compute([], null, 0, false, sat.AddHours(10), we.Daily(sat)).Left == TimeSpan.Zero, "weekend: nothing left, so no tracker-off alert");
+        Check(we.SetHalfDay(sat, true) && we.Daily(sat) == Min(270) && we.WeeklyFor(new DateTime(2026, 12, 28)) == Min(2550), "working Saturday half day");
         Check(off.WeeklyFor(dec7) == Min(2040) && off.WeeklyFor(dec7.AddDays(14)) == Min(2550 - 510 - 240), "week cut by days off");
         Check(off.MonthlyFor(dec7) == Min(23 * 510 - 510 - 510 - 240), "month cut by days off");
 

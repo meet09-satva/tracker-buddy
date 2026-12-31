@@ -34,13 +34,14 @@ class Settings
 
     public TimeSpan Daily() => TimeSpan.FromMinutes(DailyMinutes);
 
-    // Day target: 0 on a festival holiday or a full leave day (Mon–Fri), a half day for half-day leave or the
+    // Day target: 0 on a weekend (unless marked a half day), a festival holiday or a full leave day, a half day for half-day leave or the
     // half-day override, else the default; minus any flexi leave taken that day.
     public TimeSpan Daily(DateTime day)
     {
         var leave = LeaveOn(day);
         var m = DaysOff.Weekday(day) && (Holidays.ContainsKey(Key(day)) || leave >= 1) ? 0
             : DayOverrides.TryGetValue(Key(day), out var o) ? o
+            : !DaysOff.Weekday(day) ? 0
             : leave > 0 ? HalfDayMinutes
             : DailyMinutes;
         return TimeSpan.FromMinutes(Math.Max(0, m - FlexiOn(day)));
@@ -54,7 +55,7 @@ class Settings
         return l == null || !DaysOff.Weekday(d) ? 0 : l.From == l.To && l.Days is > 0 and < 1 ? .5 : 1;
     }
 
-    // Holidays and full leave days: nothing to work.
+    // Weekends, holidays and full leave days: nothing to work.
     public bool Off(DateTime day) => Daily(day) == TimeSpan.Zero;
 
     public bool HalfDay(DateTime day) => DayOverrides.ContainsKey(Key(day));
@@ -124,11 +125,11 @@ class Settings
 
     public TimeSpan MonthlyFor(DateTime day) => TimeSpan.FromMinutes(Math.Max(0, MonthBase(day) - MonthCut(day)));
 
-    // An explicit week override wins; otherwise the default week shrinks by each half day's cut.
+    // An explicit week override wins; otherwise the default week shrinks by each weekday's cut.
     public TimeSpan WeeklyFor(DateTime monday)
     {
         if (WeekOverrides.TryGetValue(Key(monday), out var m)) return TimeSpan.FromMinutes(m);
-        var cut = Enumerable.Range(0, 7).Sum(i => DailyMinutes - (int)Daily(monday.AddDays(i)).TotalMinutes);
+        var cut = Enumerable.Range(0, 5).Sum(i => DailyMinutes - (int)Daily(monday.AddDays(i)).TotalMinutes);
         return TimeSpan.FromMinutes(WeeklyMinutes - cut);
     }
 

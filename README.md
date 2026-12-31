@@ -3,7 +3,19 @@
 A small always-on-top widget for **Satva Time Tracker**: time worked today, when your 8:30 completes,
 idle time, weekly and (optional) monthly hours, and a warning before the tracker's idle auto-stop.
 
-It only **reads** Time Tracker's local data on your PC. It never changes it.
+It only **reads**: it never changes Time Tracker's data or anything on OM.
+
+## What it reads
+
+- **Time Tracker on your PC**: its local database and session file, for your worked time.
+- **OM (om.satvasolutions.com)**: your own leave, flexi leave and the company holidays, at start and every 6 hours (on by
+  default; switch it off in Settings → Leave and holidays from OM). If you turn on **Portal manual logs**, also the
+  time you entered on the portal, every 30 minutes.
+- To read OM, Buddy uses the login token that Time Tracker already saved on your PC. It sends the token only to OM and
+  never saves its own copy.
+- **GitHub**: checks for a new version at start and every 6 hours.
+
+Your settings, daily totals and leave dates are saved only on your PC, in `%LOCALAPPDATA%\TrackerBuddy`.
 
 ## Install
 

@@ -10,7 +10,7 @@ namespace TrackerBuddy;
 // authenticates the portal's own grid endpoint, read-only against your own user id. We fetch that
 // grid and keep only the rows flagged "M" (Manual); tracked rows are already in the local DB.
 // ponytail: HTML-scrape the grid (no public API); if the portal markup changes, Parse yields nothing
-//           and Buddy silently falls back to tracked-only — no crash, no wrong numbers.
+//           and manual time drops out of the totals without a warning.
 static partial class ManualLogs
 {
     const string BaseUrl = "https://om.satvasolutions.com";
@@ -29,10 +29,11 @@ static partial class ManualLogs
         return null;
     }
 
-    // Manual rows over [from, to]. Empty on any failure: no token, offline, or auth expired
-    // (the portal 302s to a login page that has no grid rows) — the caller then shows tracked-only.
-    public static async Task<List<Work>> RowsAsync(int userId, DateTime from, DateTime to)
+    // Manual rows over [from, to]; empty = none entered. Null on any failure (no token, offline, expired login, or a
+    // later page missing), so the caller keeps its last good rows. get is replaced in the self-test only.
+    public static async Task<List<Work>?> RowsAsync(int userId, DateTime from, DateTime to, Func<string, Task<string?>>? get = null)
     {
+        get ??= GetAsync;
         static string D(DateTime d) => d.ToString("dd MMM ,yyyy", CultureInfo.InvariantCulture); // "15 Sep ,2026"
         var range = Uri.EscapeDataString($"{D(from)} - {D(to)}");
         // The grid pages at ~100 rows, newest first: a busy month spills its oldest days onto page 2+.
@@ -40,8 +41,8 @@ static partial class ManualLogs
         var rows = new List<Work>();
         for (var page = 1; page <= 20; page++)
         {
-            var html = await GetAsync($"/TimeSheetManagement/ManageTimeLogs?btnSearch=Search&UserId={userId}&UserIdList={userId}&FillterDate={range}&page={page}");
-            if (html == null) return new(); // partial month would undercount; show tracked-only instead
+            var html = await get($"/TimeSheetManagement/ManageTimeLogs?btnSearch=Search&UserId={userId}&UserIdList={userId}&FillterDate={range}&page={page}");
+            if (html == null) return null; // part of a month would undercount
             rows.AddRange(Parse(html));
             if (!HasPage(html, page + 1)) break;
         }
@@ -119,5 +120,14 @@ static partial class ManualLogs
         if (Parse("<tr><td>nope</td></tr>").Count != 0) throw new Exception("FAIL: junk rows ignored");
         var pager = """<li><a href="/TimeSheetManagement/ManageTimeLogs?btnSearch=Search&amp;page=2">2</a></li>""";
         if (!HasPage(pager, 2) || HasPage(pager, 3) || HasPage(pager, 12)) throw new Exception("FAIL: pager");
+
+        // A failed read (first page, or a later one) is null, never "no manual time"
+        List<Work>? Read(params string?[] pages)
+        {
+            var i = 0;
+            return RowsAsync(1, new DateTime(2026, 9, 1), new DateTime(2026, 9, 15), _ => Task.FromResult(pages[i++])).GetAwaiter().GetResult();
+        }
+        if (Read((string?)null) != null || Read(html + pager, null) != null) throw new Exception("FAIL: failed manual read must be null");
+        if (Read("<table></table>") is not { Count: 0 } || Read(html + pager, html) is not { Count: 4 }) throw new Exception("FAIL: good manual read");
     }
 }

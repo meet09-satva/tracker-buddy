@@ -324,7 +324,11 @@ class Widget : Form
         try
         {
             var fetched = await ManualLogs.RowsAsync(userId, from, to);
-            if (fetched.Count > 0 || manual.Count > 0) { manualRows = fetched; manual = ManualLogs.ByDay(fetched); Refresh_(); }
+            if (fetched != null && (fetched.Count > 0 || manual.Count > 0)) { // null = could not read OM: keep the last good rows
+                manualRows = fetched;
+                manual = ManualLogs.ByDay(fetched);
+                Refresh_();
+            }
         }
         finally { manualBusy = false; }
     }
@@ -442,7 +446,7 @@ class Widget : Form
     void Alerts(Status s, DateTime now)
     {
         if (alertDay != now.Date) { alertDay = now.Date; warned = doneAlerted = false; }
-        if (s.Worked == TimeSpan.Zero) return;
+        if (s.Worked == TimeSpan.Zero || settings.Off(now)) return; // weekend, holiday or leave: no target to reach
         if (!warned && s.Left > TimeSpan.Zero && s.Left <= TimeSpan.FromMinutes(15))
         {
             warned = true;
