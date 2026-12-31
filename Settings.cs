@@ -17,8 +17,8 @@ class Settings
     public bool WaterReminder { get; set; } = false; // a sip of water every 30 tracked minutes
     public bool MergeManual { get; set; } = false; // pull portal manual logs via the tracker's token
     public bool ShowWeeklyBar { get; set; } = true; // card row; week view (calendar icon) always available regardless
-    public int MonthlyMinutes { get; set; } = 160 * 60;
-    public bool ShowMonthlyBar { get; set; } = false; // dedicated projects have a monthly goal; service projects don't
+    public Dictionary<string, int> MonthOverrides { get; set; } = new(); // "yyyy-MM" → own monthly hours (dedicated developers), that month only
+    public bool ShowMonthlyBar { get; set; } = false;
     public Dictionary<string, int> Flexi { get; set; } = new(); // "yyyy-MM-dd" → flexi leave minutes taken that day
     public Dictionary<string, int> PortalFlexi { get; set; } = new(); // same, from applied or approved requests on the portal; wins over Flexi
     public string Theme { get; set; } = "System"; // System / Light / Dark / Pink
@@ -100,14 +100,29 @@ class Settings
         return true;
     }
 
-    // Monthly goal shrinks by each weekday's cut: holidays, leave, half days and flexi leave.
-    public TimeSpan MonthlyFor(DateTime day)
+    static IEnumerable<DateTime> MonthWeekdays(DateTime day) =>
+        Enumerable.Range(1, DateTime.DaysInMonth(day.Year, day.Month)).Select(i => new DateTime(day.Year, day.Month, i)).Where(DaysOff.Weekday);
+
+    // Every month starts from its own Mon–Fri days × the daily target, before days off.
+    public static int MonthAuto(DateTime day, int dailyMinutes) => MonthWeekdays(day).Count() * dailyMinutes;
+
+    // A copy with another daily target, for previews in the settings window.
+    public Settings WithDaily(int minutes)
     {
-        var first = new DateTime(day.Year, day.Month, 1);
-        var cut = Enumerable.Range(0, DateTime.DaysInMonth(day.Year, day.Month)).Select(i => first.AddDays(i)).Where(DaysOff.Weekday)
-            .Sum(d => DailyMinutes - (int)Daily(d).TotalMinutes);
-        return TimeSpan.FromMinutes(Math.Max(0, MonthlyMinutes - cut));
+        var copy = (Settings)MemberwiseClone();
+        copy.DailyMinutes = minutes;
+        return copy;
     }
+
+    public static string MonthKey(DateTime day) => day.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+
+    // The month's hours before days off: the person's own number for that month, else the automatic one.
+    public int MonthBase(DateTime day) => MonthOverrides.TryGetValue(MonthKey(day), out var m) ? m : MonthAuto(day, DailyMinutes);
+
+    // Monthly goal shrinks by each weekday's cut: holidays, leave, half days and flexi leave.
+    public int MonthCut(DateTime day) => MonthWeekdays(day).Sum(d => DailyMinutes - (int)Daily(d).TotalMinutes);
+
+    public TimeSpan MonthlyFor(DateTime day) => TimeSpan.FromMinutes(Math.Max(0, MonthBase(day) - MonthCut(day)));
 
     // An explicit week override wins; otherwise the default week shrinks by each half day's cut.
     public TimeSpan WeeklyFor(DateTime monday)

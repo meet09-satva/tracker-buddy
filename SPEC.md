@@ -11,6 +11,8 @@ Companion widget for Satva Time Tracker 2.7. Read-only: never writes to the trac
 ## Settings (`%LOCALAPPDATA%\TrackerBuddy\settings.json`, gear icon / right-click → Settings…)
 - Daily target (default 8:30), default weekly hours (42:30), this week's hours (per-week override, keyed by Monday;
   equal to default → override removed).
+- Monthly goal: Mon–Fri days in the month × daily target, or the person's own hours for that month (`MonthOverrides`,
+  keyed "yyyy-MM"; equal to automatic → override removed). Both are lowered by holidays, leave, half days and flexi.
 - Show/hide shortcut (default Ctrl+Alt+B, global via RegisterHotKey).
 - Toggles: idle warning, working-but-tracker-off alert.
 

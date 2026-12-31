@@ -16,8 +16,11 @@ Updates install automatically (checked at start and every 6 hours). Right-click 
 ## Use
 
 - **Hover** the pill to see the full card; **drag** it anywhere.
-- **Gear** icon → Settings: this week's required hours, default weekly hours, daily target, monthly target, shortcut, alerts.
-  Tick **Show monthly goal** for dedicated projects with a monthly hours target (off by default).
+- **Gear** icon → Settings: this week's required hours, default weekly hours, daily target, this month's goal, shortcut, alerts.
+- **Monthly goal**: set automatically on the 1st of every month to that month's Mon–Fri days × your daily target.
+  Holidays, leave, half days and flexi leave lower it. Dedicated developers can set their own hours in Settings; they
+  count for that month only, so set them again each month. **Auto** in Settings goes back to the automatic number.
+  Turn on **Monthly bar** to see it on hover (off by default).
 - **Calendar** icon → Week, Month and Projects views. The month total shows **C** (your current hours/day) and
   **R** (hours/day needed on the remaining weekdays to reach the monthly target).
 - **Catch up** (on hover, only when you're behind): the hours to reach today so the week completes by Friday.

@@ -204,7 +204,7 @@ static partial class DaysOff
         const string Six = "I want flexy leave on 29 December 2026 From 18:00 To 20:00 as x From 10:00 To 11:00";
         var dec29 = new DateTime(2026, 12, 29);
         var fx = new Settings { PortalFlexi = ParseFlexi(Flex("29/12/2026", Six)), Leave = ParseLeave(Flex("29/12/2026", Six)) };
-        check(fx.Daily(dec29) == TimeSpan.FromHours(6.5) && fx.WeeklyFor(new DateTime(2026, 12, 28)) == TimeSpan.FromHours(40.5) && fx.MonthlyFor(dec29) == TimeSpan.FromHours(158), "portal flexi cuts day, week and month");
+        check(fx.Daily(dec29) == TimeSpan.FromHours(6.5) && fx.WeeklyFor(new DateTime(2026, 12, 28)) == TimeSpan.FromHours(40.5) && fx.MonthlyFor(dec29) == TimeSpan.FromHours(193.5), "portal flexi cuts day, week and month");
         check(!fx.Off(dec29) && Upcoming(fx, dec29, 4).Count == 0, "portal flexi is not a day off");
         check(ParseFlexi(Flex("19/11/2026", "I want flexy leave on 19 November 2026 From 18:00 To 19:00", to: "")) is { Count: 1 } nov && nov["2026-11-19"] == 60, "portal flexi without an end date");
         foreach (var bad in new[] { "", "personal", "From 20:00 To 18:00", "From 18:00 To 18:00", "From 25:00 To 26:00", "From 18:00" })

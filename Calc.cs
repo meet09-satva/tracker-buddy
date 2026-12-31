@@ -193,7 +193,7 @@ static class Calc
         var fl = new Settings();
         var nov2 = new DateTime(2026, 11, 2);
         Check(fl.SetFlexi(nov2, 45) && fl.Daily(nov2) == Min(465) && fl.WeeklyFor(nov2) == Min(2505), "flexi cuts day + week");
-        Check(fl.MonthlyFor(nov2) == Min(160 * 60 - 45) && fl.FlexiAvailable(nov2.AddDays(1)) == 75, "flexi month");
+        Check(fl.MonthlyFor(nov2) == Min(21 * 510 - 45) && fl.FlexiAvailable(nov2.AddDays(1)) == 75, "flexi month");
         Check(!fl.SetFlexi(nov2.AddDays(1), 90) && fl.SetFlexi(nov2.AddDays(1), 75), "flexi capped at 2:00");
         Check(fl.SetFlexi(nov2, 30) && fl.FlexiInMonth(nov2) == 105, "flexi change own day");
         Check(fl.SetFlexi(new DateTime(2026, 12, 1), 120), "flexi resets next month");
@@ -230,7 +230,22 @@ static class Calc
         Check(off.Daily(new DateTime(2026, 12, 25)) == TimeSpan.Zero && off.Daily(new DateTime(2026, 12, 11)) == TimeSpan.Zero, "day off zero");
         Check(off.Daily(new DateTime(2026, 12, 24)) == Min(270) && off.Daily(new DateTime(2026, 12, 26)) == Min(510), "half leave; weekend holiday ignored");
         Check(off.WeeklyFor(dec7) == Min(2040) && off.WeeklyFor(dec7.AddDays(14)) == Min(2550 - 510 - 240), "week cut by days off");
-        Check(off.MonthlyFor(dec7) == Min(9600 - 510 - 510 - 240), "month cut by days off");
+        Check(off.MonthlyFor(dec7) == Min(23 * 510 - 510 - 510 - 240), "month cut by days off");
+
+        // Monthly goal: Mon–Fri days × daily target, new every 1st; an own number (dedicated developers) counts for its month only
+        var mo = new Settings();
+        foreach (var (y, m, hrs) in new[] { (2026, 12, 195.5), (2027, 1, 178.5), (2027, 2, 170.0), (2027, 3, 195.5), (2028, 2, 178.5) })
+            Check(mo.MonthlyFor(new DateTime(y, m, 1)) == TimeSpan.FromHours(hrs) && mo.MonthlyFor(new DateTime(y, m, 28)) == TimeSpan.FromHours(hrs), $"month auto {y}-{m}");
+        mo.MonthOverrides[Settings.MonthKey(new DateTime(2027, 1, 15))] = 160 * 60;
+        Check(mo.MonthlyFor(new DateTime(2027, 1, 1)) == Min(9600) && mo.MonthlyFor(new DateTime(2027, 1, 31)) == Min(9600), "own month hours");
+        Check(mo.MonthlyFor(new DateTime(2027, 2, 1)) == TimeSpan.FromHours(170) && mo.MonthlyFor(new DateTime(2026, 12, 31)) == TimeSpan.FromHours(195.5) && mo.MonthlyFor(new DateTime(2028, 1, 3)) == TimeSpan.FromHours(178.5), "automatic again on the 1st");
+        mo.Leave.Add(new Leave(new DateTime(2027, 1, 28), new DateTime(2027, 2, 2), 4, "PL", false)); // Thu–Tue: 2 weekdays in each month
+        Check(mo.MonthlyFor(new DateTime(2027, 1, 1)) == Min(9600 - 1020) && mo.MonthlyFor(new DateTime(2027, 2, 1)) == Min(20 * 510 - 1020), "leave over the 1st lowers both months");
+        mo.DailyMinutes = 480;
+        Check(mo.MonthlyFor(new DateTime(2027, 3, 1)) == TimeSpan.FromHours(184), "month follows the daily target");
+        var old = System.Text.Json.JsonSerializer.Deserialize<Settings>("{\"MonthlyMinutes\":9600,\"ShowMonthlyBar\":true}")!;
+        Check(old.ShowMonthlyBar && old.MonthlyFor(new DateTime(2027, 1, 1)) == TimeSpan.FromHours(178.5), "old fixed goal is dropped, bar stays on");
+        Check(SettingsForm.StepTo(10710, -1, 60) == 10680 && SettingsForm.StepTo(10710, 1, 60) == 10740 && SettingsForm.StepTo(9600, -1, 60) == 9540 && SettingsForm.StepTo(9600, 1, 60) == 9660, "stepper lands on whole steps");
         Check(NeedPerDay(Min(600), TimeSpan.Zero, new DateTime(2026, 12, 21), off.Off) == Min(75), "need per day skips days off"); // 21–31 Dec: 9 weekdays minus the 25th
 
         // Week catch-up. Mon 21 Dec 2026: Thu 24 = half-day leave, Fri 25 = Christmas, so the week is 30:00

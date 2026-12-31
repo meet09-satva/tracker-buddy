@@ -40,7 +40,11 @@ class SettingsForm : Form
         var week = new Stepper((int)s.WeeklyFor(monday).TotalMinutes, 15, 60, 99 * 60, Hm, sc);
         var weekShown = week.Value; // after the stepper's own 1–99 h limit
         var def = new Stepper(s.WeeklyMinutes, 15, 60, 99 * 60, Hm, sc);
-        var month = new Stepper(s.MonthlyMinutes, 60, 60, 744 * 60, Hm, sc);
+        var today = DateTime.Today; // kept, so a window left open past midnight still saves to the month it shows
+        var month = new Stepper(s.MonthBase(today), 60, 60, 744 * 60, Hm, sc);
+        var auto = Settings.MonthAuto(today, s.DailyMinutes);
+        var monthReset = new Label { Text = $"Auto {Calc.Hm(TimeSpan.FromMinutes(auto))}", AutoSize = true, Font = new Font(Semi, 8.5f), ForeColor = Theme.BrandText, Cursor = Cursors.Hand, BackColor = P.Card };
+        monthReset.Click += (_, _) => month.Value = auto;
         var monthOn = new Toggle(s.ShowMonthlyBar, sc);
         var reset = new Label { Text = "Reset", AutoSize = true, Font = new Font(Semi, 8.5f), ForeColor = Theme.BrandText, Cursor = Cursors.Hand, BackColor = P.Card };
         reset.Click += (_, _) => week.Value = def.Value;
@@ -61,12 +65,22 @@ class SettingsForm : Form
         keys.Changed += k => hotkey = k;
 
         var cw = S(400);
+        string AfterOff() => $"After days off {Calc.Hm(TimeSpan.FromMinutes(Math.Max(0, month.Value - s.WithDaily(daily.Value).MonthCut(today))))}";
+        var monthRow = (RowPanel)Row(cw, $"{today:MMMM} goal", AfterOff(), Pair(monthReset, month));
+        month.Changed += () => monthRow.CaptionText = AfterOff();
+        daily.Changed += () =>
+        {
+            var wasAuto = month.Value == auto;
+            auto = Settings.MonthAuto(today, daily.Value);
+            monthReset.Text = $"Auto {Calc.Hm(TimeSpan.FromMinutes(auto))}";
+            month.Value = wasAuto ? auto : month.Value; // also refreshes the caption
+        };
         var left = Column(cw,
             Section("Targets"),
             Card(cw, Row(cw, "Daily target", "Half days and flexi leave adjust it", daily),
                      Row(cw, "This week", $"From {monday:ddd, MMM d}", Pair(reset, week)),
                      Row(cw, "Default week", null, def),
-                     Row(cw, "Monthly goal", "Switch shows the bar", Pair(month, monthOn))),
+                     monthRow),
             Section("Alerts"),
             Card(cw, Row(cw, "Idle warning", "2 minutes before the tracker stops", idle),
                      Row(cw, "Tracker is off", "When you're working but it isn't running", off),
@@ -77,6 +91,7 @@ class SettingsForm : Form
             Card(cw, Tiles(cw, island, classic), Row(cw, "Theme", null, theme)),
             Section("More"),
             Card(cw, Row(cw, "Weekly bar", "Calendar icon always opens the week view", weekBar),
+                     Row(cw, "Monthly bar", "Hours this month against the goal", monthOn),
                      Row(cw, "Portal manual logs", "Adds time you entered on the portal", manual),
                      Row(cw, "Show / hide shortcut", "Click, then press new keys", keys)),
             Section("Days off"),
@@ -101,7 +116,8 @@ class SettingsForm : Form
         {
             s.WeeklyMinutes = def.Value;
             s.DailyMinutes = daily.Value;
-            s.MonthlyMinutes = month.Value;
+            if (month.Value == auto) s.MonthOverrides.Remove(Settings.MonthKey(today));
+            else s.MonthOverrides[Settings.MonthKey(today)] = month.Value;
             // Untouched week: write no override, or a leave added later would no longer lower this week.
             if (week.Value == weekShown) { }
             else if (week.Value == s.WeeklyMinutes) s.WeekOverrides.Remove(Settings.Key(monday));
@@ -337,6 +353,10 @@ class SettingsForm : Form
         }
     }
 
+    // Next multiple of the step, so 178:30 goes to 178:00 and an own goal of 160:00 can be reached.
+    internal static int StepTo(int value, int dir, int step) =>
+        dir > 0 ? (value / step + 1) * step : dir < 0 ? (value - 1) / step * step : value;
+
     // "−  8 h 30 m  +": click or hold the ends, or use the mouse wheel / arrow keys.
     class Stepper : Painted
     {
@@ -345,14 +365,15 @@ class SettingsForm : Form
         readonly Func<int, string> fmt;
         readonly System.Windows.Forms.Timer repeat = new();
         int dir;
-        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] public int Value { get => value; set { this.value = Math.Clamp(value, min, max); Invalidate(); } }
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] public int Value { get => value; set { this.value = Math.Clamp(value, min, max); Invalidate(); Changed?.Invoke(); } }
+        public event Action? Changed;
         public Stepper(int value, int step, int min, int max, Func<int, string> fmt, float sc) : base(sc)
         {
             (this.step, this.min, this.max, this.fmt) = (step, min, max, fmt);
             Value = value;
             Size = new Size(S(156), S(32));
             TabStop = true;
-            repeat.Tick += (_, _) => { repeat.Interval = 60; Value += dir * step; };
+            repeat.Tick += (_, _) => { repeat.Interval = 60; Value = StepTo(Value, dir, step); };
         }
         Rectangle Minus => new(0, 0, Height, Height);
         Rectangle Plus => new(Width - Height, 0, Height, Height);
@@ -362,19 +383,19 @@ class SettingsForm : Form
             Focus();
             dir = Minus.Contains(e.Location) ? -1 : Plus.Contains(e.Location) ? 1 : 0;
             if (dir == 0) return;
-            Value += dir * step;
+            Value = StepTo(Value, dir, step);
             repeat.Interval = 400;
             repeat.Start();
         }
         protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); repeat.Stop(); }
         protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); Cursor = Minus.Contains(e.Location) || Plus.Contains(e.Location) ? Cursors.Hand : Cursors.Default; }
-        protected override void OnMouseWheel(MouseEventArgs e) { base.OnMouseWheel(e); Value += Math.Sign(e.Delta) * step; }
+        protected override void OnMouseWheel(MouseEventArgs e) { base.OnMouseWheel(e); Value = StepTo(Value, Math.Sign(e.Delta), step); }
         protected override bool IsInputKey(Keys k) => k is Keys.Up or Keys.Down or Keys.Left or Keys.Right || base.IsInputKey(k);
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
-            if (e.KeyCode is Keys.Up or Keys.Right) Value += step;
-            if (e.KeyCode is Keys.Down or Keys.Left) Value -= step;
+            if (e.KeyCode is Keys.Up or Keys.Right) Value = StepTo(Value, 1, step);
+            if (e.KeyCode is Keys.Down or Keys.Left) Value = StepTo(Value, -1, step);
         }
         protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
         protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); repeat.Stop(); Invalidate(); }
