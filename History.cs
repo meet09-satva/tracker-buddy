@@ -12,24 +12,26 @@ static class History
     public static Dictionary<DateTime, Day> Load()
     {
         var days = new Dictionary<DateTime, Day>();
-        if (!File.Exists(CsvPath)) return days;
-        foreach (var line in File.ReadLines(CsvPath).Skip(1))
-        {
-            var p = line.Split(',');
-            if (p.Length < 5) continue;
-            var date = DateTime.ParseExact(p[0], "yyyy-MM-dd", Inv);
-            days[date] = new Day(date, date + TimeSpan.Parse(p[1], Inv), date + TimeSpan.Parse(p[2], Inv),
-                TimeSpan.FromMinutes(int.Parse(p[3], Inv)), TimeSpan.FromMinutes(int.Parse(p[4], Inv)));
-        }
+        foreach (var line in Files.ReadLines(CsvPath))
+            if (ParseDay(line) is Day d) days[d.Date] = d;
         return days;
+    }
+
+    // Null for the header and for a damaged line: versions before 2.4.2 could cut the file short on a full disk.
+    public static Day? ParseDay(string line)
+    {
+        var p = line.Split(',');
+        return p.Length >= 5 && DateTime.TryParseExact(p[0], "yyyy-MM-dd", Inv, DateTimeStyles.None, out var date)
+            && TimeSpan.TryParse(p[1], Inv, out var first) && TimeSpan.TryParse(p[2], Inv, out var last)
+            && int.TryParse(p[3], Inv, out var worked) && int.TryParse(p[4], Inv, out var idle)
+            ? new Day(date, date + first, date + last, TimeSpan.FromMinutes(worked), TimeSpan.FromMinutes(idle)) : null;
     }
 
     public static void Save(Dictionary<DateTime, Day> days)
     {
-        Directory.CreateDirectory(Dir);
         var lines = days.Values.OrderBy(d => d.Date).Select(d => FormattableString.Invariant(
             $"{d.Date:yyyy-MM-dd},{d.First:HH:mm},{d.Last:HH:mm},{(int)d.Worked.TotalMinutes},{(int)d.Idle.TotalMinutes}"));
-        File.WriteAllLines(CsvPath, lines.Prepend("date,first_start,last_stop,worked_min,idle_min"));
+        Files.Save(CsvPath, string.Join(Environment.NewLine, lines.Prepend("date,first_start,last_stop,worked_min,idle_min").Append("")));
     }
 
     // The DB is the truth while it still has the day's first log (it may correct minutes down, e.g. idle removed).
@@ -48,8 +50,7 @@ static class History
     public static Dictionary<DateTime, DateTime> LoadLogs()
     {
         var logs = new Dictionary<DateTime, DateTime>();
-        if (!File.Exists(LogsPath)) return logs;
-        foreach (var line in File.ReadLines(LogsPath))
+        foreach (var line in Files.ReadLines(LogsPath))
         {
             var p = line.Split(',');
             if (p.Length == 2 && DateTime.TryParseExact(p[0], "yyyy-MM-dd HH:mm", Inv, DateTimeStyles.None, out var s)
@@ -60,9 +61,8 @@ static class History
 
     public static void SaveLogs(Dictionary<DateTime, DateTime> logs, DateTime keepFrom)
     {
-        Directory.CreateDirectory(Dir);
-        File.WriteAllLines(LogsPath, logs.Where(kv => kv.Key >= keepFrom).OrderBy(kv => kv.Key)
-            .Select(kv => FormattableString.Invariant($"{kv.Key:yyyy-MM-dd HH:mm},{kv.Value:yyyy-MM-dd HH:mm}")));
+        Files.Save(LogsPath, string.Join(Environment.NewLine, logs.Where(kv => kv.Key >= keepFrom).OrderBy(kv => kv.Key)
+            .Select(kv => FormattableString.Invariant($"{kv.Key:yyyy-MM-dd HH:mm},{kv.Value:yyyy-MM-dd HH:mm}")).Append("")));
     }
 
     // DB rows are the truth while present (they may shrink when idle is removed). Returns true if the cache changed.

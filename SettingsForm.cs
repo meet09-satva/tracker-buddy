@@ -66,6 +66,17 @@ class SettingsForm : Form
 
         var cw = S(400);
         string AfterOff() => $"After days off {Calc.Hm(TimeSpan.FromMinutes(Math.Max(0, month.Value - s.WithDaily(daily.Value).MonthCut(today))))}";
+        var dailyRow = (RowPanel)Row(cw, "Daily target", null, daily);
+        dailyRow.Height = S(62); // the caption is set below
+        void Hint()
+        {
+            var hint = DailyHint(daily.Value, def.Value);
+            dailyRow.Alert = hint != null;
+            dailyRow.CaptionText = hint ?? "Half days and flexi leave adjust it";
+        }
+        Hint();
+        daily.Changed += Hint;
+        def.Changed += Hint;
         var monthRow = (RowPanel)Row(cw, $"{today:MMMM} goal", AfterOff(), Pair(monthReset, month));
         month.Changed += () => monthRow.CaptionText = AfterOff();
         daily.Changed += () =>
@@ -77,7 +88,7 @@ class SettingsForm : Form
         };
         var left = Column(cw,
             Section("Targets"),
-            Card(cw, Row(cw, "Daily target", "Half days and flexi leave adjust it", daily),
+            Card(cw, dailyRow,
                      Row(cw, "This week", $"From {monday:ddd, MMM d}", Pair(reset, week)),
                      Row(cw, "Default week", null, def),
                      monthRow),
@@ -140,6 +151,11 @@ class SettingsForm : Form
     }
 
     protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.TitleBar(this); }
+
+    // Five daily targets should make the default week; if not, one of them is probably set wrong (seen: 7:30 a day with
+    // a 42:30 week, so the month goal was 18 h short). Under 15 min apart is only the steppers' rounding.
+    internal static string? DailyHint(int daily, int week) => Math.Abs(daily * 5 - week) < 15 ? null
+        : $"5 days = {Calc.Hm(TimeSpan.FromMinutes(daily * 5))}, default week {Calc.Hm(TimeSpan.FromMinutes(week))}";
 
     // Enter saves, Esc cancels (the custom buttons aren't IButtonControl); the shortcut box keeps keys while it listens.
     protected override bool ProcessDialogKey(Keys keyData)
@@ -260,6 +276,8 @@ class SettingsForm : Form
         readonly Control right;
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public string? CaptionText { get => caption; set { caption = value; Invalidate(); } }
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public bool Alert { get; set; } // caption in orange
         public RowPanel(string title, string? caption, Control right, float sc) : base(sc)
         {
             (this.title, this.caption, this.right) = (title, caption, right);
@@ -275,7 +293,7 @@ class SettingsForm : Form
             var g = Smooth(e.Graphics);
             g.Clear(P.Card);
             using var t = new SolidBrush(P.Fg);
-            using var c = new SolidBrush(P.Sub);
+            using var c = new SolidBrush(Alert ? P.Orange : P.Sub);
             var th = g.MeasureString(title, Title).Height;
             if (caption == null) { g.DrawString(title, Title, t, S(14), (Height - th) / 2); return; }
             var ch = g.MeasureString(caption, Caption).Height;

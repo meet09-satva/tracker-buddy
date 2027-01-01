@@ -145,7 +145,6 @@ class Settings
 
     public void Save()
     {
-        Directory.CreateDirectory(History.Dir);
-        File.WriteAllText(JsonPath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+        Files.Save(JsonPath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
     }
 }

@@ -1,7 +1,6 @@
 using System.Drawing.Drawing2D;
 using System.Media;
 using System.Runtime.InteropServices;
-using System.Xml.Linq;
 using Microsoft.Data.SqlClient;
 
 namespace TrackerBuddy;
@@ -44,6 +43,8 @@ class Widget : Form
     List<Work> manualRows = new();
     int? liveUserId, liveLogId; // last Refresh_'s persist ids + live minutes, for the project breakdown
     int liveMinutes;
+    (string Path, DateTime At, int? UserId, int? LogId, int Minutes) good; // last successful read of the tracker's file
+    bool saveWarned;
     DateTime manualAt;
     bool manualBusy;
     // Manual logs change rarely (a user adds a few a day), so poll the portal gently. Startup, toggling
@@ -239,10 +240,14 @@ class Widget : Form
             int minutes = 0;
             if (persist != null)
             {
-                var x = XDocument.Load(persist.FullName).Root!;
-                userId = (int?)x.Element("UserId");
-                logId = (int?)x.Element("TimeLogId");
-                minutes = (int?)x.Element("Minutes") ?? 0;
+                try
+                {
+                    var x = Files.ReadXml(persist.FullName);
+                    good = (persist.FullName, now, (int?)x.Element("UserId"), (int?)x.Element("TimeLogId"), (int?)x.Element("Minutes") ?? 0);
+                }
+                // Still locked: the last reading will do for a short while, then say so.
+                catch (Exception ex) when (Files.IsBusy(ex) && good.Path == persist.FullName && now - good.At < Calc.StaleAfter) { }
+                (userId, logId, minutes) = (good.UserId, good.LogId, good.Minutes);
             }
             var running = IsRunning(persist, now);
             var from = new[] { now.Date.AddDays(-7), Calc.MonthStart(now) }.Min(); // whole month, so corrected days heal in history
@@ -286,6 +291,16 @@ class Widget : Form
         }
         Invalidate();
         PushIsland();
+        WarnSave();
+    }
+
+    // A failed save doesn't touch the time shown, so it gets a tray message (once per problem), not the red error.
+    void WarnSave()
+    {
+        Files.RetrySaves();
+        if (Files.SaveError is string why && !saveWarned)
+            tray.ShowBalloonTip(8_000, "Your time is still counted", why, ToolTipIcon.Warning);
+        saveWarned = Files.SaveError != null;
     }
 
     // What today must reach to finish the week on time; null when on track or once today got there.

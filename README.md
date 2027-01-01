@@ -29,6 +29,7 @@ Updates install automatically (checked at start and every 6 hours). Right-click 
 
 - **Hover** the pill to see the full card; **drag** it anywhere.
 - **Gear** icon → Settings: this week's required hours, default weekly hours, daily target, this month's goal, shortcut, alerts.
+  An orange line under **Daily target** means five days don't add up to your default week, so check both numbers.
 - **Monthly goal**: set automatically on the 1st of every month to that month's Mon–Fri days × your daily target.
   Holidays, leave, half days and flexi leave lower it. Dedicated developers can set their own hours in Settings; they
   count for that month only, so set them again each month. **Auto** in Settings goes back to the automatic number.

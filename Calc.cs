@@ -254,6 +254,8 @@ static class Calc
         var old = System.Text.Json.JsonSerializer.Deserialize<Settings>("{\"MonthlyMinutes\":9600,\"ShowMonthlyBar\":true}")!;
         Check(old.ShowMonthlyBar && old.MonthlyFor(new DateTime(2027, 1, 1)) == TimeSpan.FromHours(178.5), "old fixed goal is dropped, bar stays on");
         Check(SettingsForm.StepTo(10710, -1, 60) == 10680 && SettingsForm.StepTo(10710, 1, 60) == 10740 && SettingsForm.StepTo(9600, -1, 60) == 9540 && SettingsForm.StepTo(9600, 1, 60) == 9660, "stepper lands on whole steps");
+        Check(SettingsForm.DailyHint(510, 2550) == null && SettingsForm.DailyHint(450, 2250) == null && SettingsForm.DailyHint(505, 2520) == null, "daily hint: matching week stays quiet");
+        Check(SettingsForm.DailyHint(450, 2550) == "5 days = 37:30, default week 42:30" && SettingsForm.DailyHint(510, 2400) == "5 days = 42:30, default week 40:00", "daily hint: mismatch");
         Check(NeedPerDay(Min(600), TimeSpan.Zero, new DateTime(2026, 12, 21), off.Off) == Min(75), "need per day skips days off"); // 21–31 Dec: 9 weekdays minus the 25th
 
         // Week catch-up. Mon 21 Dec 2026: Thu 24 = half-day leave, Fri 25 = Christmas, so the week is 30:00
@@ -275,6 +277,10 @@ static class Calc
         DaysOff.SelfTest(Check);
 
         ManualLogs.SelfTest();
+        Files.SelfTest(Check);
+        Check(History.ParseDay("2026-09-11,10:03,11:43,70,30") == day, "history line");
+        Check(History.ParseDay("2026-09-11,10:03,11:43,70,") == null && History.ParseDay("2026-09-11,10:0") == null
+            && History.ParseDay("date,first_start,last_stop,worked_min,idle_min") == null, "damaged history line is skipped");
         Island.SelfTest(Check);
     }
 
